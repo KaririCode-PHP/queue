@@ -27,7 +27,7 @@ use KaririCode\Queue\Core\JobEnvelope;
  * Side effects: middleware may log, record metrics or stamp the envelope,
  * and calls $next to run the rest of the pipeline and the job.
  *
- * References: ADR-004 (Middleware Pipeline over Stamp/Trait Patterns).
+ * References: ADR-004 (Middleware Pipeline over Stamp and Trait Patterns).
  *
  * Example:
  *
@@ -44,6 +44,8 @@ use KaririCode\Queue\Core\JobEnvelope;
  *     }
  *
  *     $queue->addMiddleware(new TenantMiddleware());
+ *
+ * @see https://en.wikipedia.org/wiki/Chain-of-responsibility_pattern
  *
  * @since 4.0.0
  */

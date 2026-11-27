@@ -24,8 +24,12 @@ use KaririCode\Queue\Contract\ObservableWorker;
  *
  * Thread-safety: one pool per process; its signal handlers are process-wide.
  *
- * References: ADR-005 (Fiber-Native Workers for In-Process Concurrency);
- * ADR-012 (Contract Exception Families and Service Provider).
+ * Side effects: registerSignalHandlers() installs process-wide handlers for
+ * SIGTERM, SIGINT and SIGQUIT; stopAll() stops every attached worker.
+ *
+ * References: ADR-001 (Signal Handler Composition over Reimplementation);
+ * ADR-005 (Fiber-Native Workers for In-Process Concurrency); ADR-012
+ * (Exceptions, the QU Code Block 4000–4099 and the Service Provider).
  *
  * Example:
  *
@@ -36,6 +40,8 @@ use KaririCode\Queue\Contract\ObservableWorker;
  *     $pool->attach($billingWorker);
  *     $pool->registerSignalHandlers(); // SIGTERM stops every attached worker
  *     printf("%d processed, %d failed\n", $pool->totalProcessed, $pool->totalFailed);
+ *
+ * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/CompetingConsumers.html
  *
  * @since 4.0.0
  */

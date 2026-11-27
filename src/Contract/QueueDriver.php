@@ -40,9 +40,10 @@ use Psr\Clock\ClockInterface;
  * fail() count each job once, as completed or failed, in the same atomic step
  * as the write; flush() does not touch batch progress.
  *
- * References: ADR-002 (Retry Backoff Delegation to
- * AsyncPrimitives\BackoffStrategy); ADR-007 (Rate Limiting Delegated to
- * KaririCode\RateLimiter); ADR-013 (The Driver Owns the Clock), ADR-014 (Inspection and Batch Progress in the Driver).
+ * References: ADR-002 (Retry Backoff Delegated to AsyncPrimitives'
+ * BackoffStrategy); ADR-007 (Rate Limiting Delegated to
+ * KaririCode\RateLimiter); ADR-013 (The Driver Owns the Clock), ADR-014
+ * (Inspection and Batch Progress in the Driver).
  *
  * Example:
  *
@@ -51,9 +52,11 @@ use Psr\Clock\ClockInterface;
  *     $driver->push('billing', $envelope);
  *     $reserved = $driver->pop('billing'); // nobody else gets it until acknowledge() or fail()
  *     if ($reserved !== null) {
- *         $driver->acknowledge('billing', (string) $reserved->id);
+ *         $driver->acknowledge('billing', $reserved->id->value);
  *     }
  *     $atomicBatches = $driver->supports(DriverCapability::AtomicBatch);
+ *
+ * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/GuaranteedMessaging.html
  *
  * @since 4.0.0
  */

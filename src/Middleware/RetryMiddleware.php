@@ -7,7 +7,7 @@ namespace KaririCode\Queue\Middleware;
 use KaririCode\AsyncPrimitives\Retry\RetryConfiguration;
 use KaririCode\Queue\Contract\JobMiddleware;
 use KaririCode\Queue\Core\JobEnvelope;
-use KaririCode\Queue\Exception\JobException;
+use KaririCode\Queue\Exception\UnprocessableJobException;
 
 /**
  * Classifies job failures as retriable or permanent.
@@ -16,11 +16,23 @@ use KaririCode\Queue\Exception\JobException;
  * JobQueue, the only place that knows the attempt count and the
  * driver. This middleware answers a single question: should this failure
  * be retried at all? When the predicate rejects an exception, it is
- * wrapped in JobException::permanentFailure() and the job goes straight
+ * wrapped in UnprocessableJobException::permanentFailure() and the job goes
+ * straight
  * to the dead-letter queue, keeping the original error as the previous
  * exception (ADR-008).
  *
- * Without a predicate every failure is retriable.
+ * Without a predicate, kariricode/async-primitives'
+ * RetryConfiguration::isTransient() decides: a Runtime failure is retried,
+ * any other contract family, an \Error or a \LogicException is not, and
+ * exceptions from outside the contract are.
+ *
+ * Preconditions: the predicate receives the failure and returns whether a
+ * retry may help; an UnprocessableJobException passes through unchanged.
+ *
+ * Thread-safety: holds only the predicate.
+ *
+ * Side effects: none: it rethrows the failure, or throws it wrapped as
+ * permanent.
  *
  * Example:
  *
@@ -31,8 +43,11 @@ use KaririCode\Queue\Exception\JobException;
  *         static fn (\Throwable $e): bool => !$e instanceof \DomainException,
  *     ));
  *
- * References: ADR-004 (Middleware Pipeline over Stamp/Trait Patterns);
- * ADR-012 (Contract Exception Families and Service Provider).
+ * References: ADR-004 (Middleware Pipeline over Stamp and Trait Patterns);
+ * ADR-012 (Exceptions, the QU Code Block 4000–4099 and the Service
+ * Provider).
+ *
+ * @see https://symfony.com/doc/current/messenger.html#retries-failures
  *
  * @since 4.0.0
  */
@@ -55,7 +70,7 @@ final class RetryMiddleware implements JobMiddleware
         try {
             $next($envelope);
         } catch (\Throwable $throwable) {
-            if ($throwable instanceof JobException && $throwable->isPermanent()) {
+            if ($throwable instanceof UnprocessableJobException) {
                 throw $throwable;
             }
 
@@ -64,7 +79,7 @@ final class RetryMiddleware implements JobMiddleware
                 : RetryConfiguration::isTransient($throwable);
 
             if (!$retriable) {
-                throw JobException::permanentFailure((string) $envelope->id, $throwable);
+                throw UnprocessableJobException::permanentFailure($envelope->id->value, $throwable);
             }
 
             throw $throwable;

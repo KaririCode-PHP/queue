@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Driver;
 
-use KaririCode\Queue\Exception\QueueException;
+use KaririCode\Queue\Exception\InvalidConfigurationException;
 
 /**
  * Where RedisDriver keeps its keys and how long a reservation lasts.
@@ -13,7 +13,15 @@ use KaririCode\Queue\Exception\QueueException;
  * timeout: a lease that expires while the job still runs hands it to a
  * second worker. The Parameter Object of RedisDriver (Spec V4.3.3 §13).
  *
- * References: ADR-013 (The Driver Owns the Clock).
+ * Preconditions: prefix is not empty, leaseSeconds and batchTtlSeconds are 1
+ * or more; anything else throws InvalidConfigurationException (4001).
+ *
+ * Thread-safety: immutable.
+ *
+ * Side effects: none.
+ *
+ * References: ADR-012 (Exceptions, the QU Code Block 4000–4099 and the
+ * Service Provider); ADR-013 (The Driver Owns the Clock).
  *
  * Example:
  *
@@ -21,6 +29,8 @@ use KaririCode\Queue\Exception\QueueException;
  *
  *     // A job reserved longer than its lease goes to another worker: keep the lease above the slowest job
  *     $options = new RedisDriverOptions(prefix: 'app:', leaseSeconds: 300);
+ *
+ * @see https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/#hash-tags
  *
  * @since 4.0.0
  */
@@ -32,9 +42,9 @@ final readonly class RedisDriverOptions
         public int $batchTtlSeconds = 604_800,
     ) {
         match (true) {
-            $prefix === '' => throw QueueException::invalidConfiguration('prefix', 'must not be empty'),
-            $leaseSeconds < 1 => throw QueueException::invalidConfiguration('leaseSeconds', 'must be >= 1'),
-            $batchTtlSeconds < 1 => throw QueueException::invalidConfiguration('batchTtlSeconds', 'must be >= 1'),
+            $prefix === '' => throw InvalidConfigurationException::invalidValue('prefix', 'must not be empty'),
+            $leaseSeconds < 1 => throw InvalidConfigurationException::invalidValue('leaseSeconds', 'must be >= 1'),
+            $batchTtlSeconds < 1 => throw InvalidConfigurationException::invalidValue('batchTtlSeconds', 'must be >= 1'),
             default => null,
         };
     }

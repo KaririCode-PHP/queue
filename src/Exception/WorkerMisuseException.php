@@ -4,16 +4,39 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Exception;
 
-use KaririCode\Contract\Exception\Configuration;
+use KaririCode\Exception\ConfigurationException;
 
 /**
- * A worker was driven against its lifecycle, or a job suspended a fiber the
- * worker does not own.
+ * A job used its worker in a way the worker cannot serve: under
+ * FiberQueueWorker, it suspended its fiber outside JobFibers::cooperate(),
+ * where no event loop will resume it. The worker records it as the cause
+ * of a permanent failure.
  *
- * Family: Configuration (Spec V4.3.3 §8.4). Built by WorkerException::alreadyRunning(), WorkerException::notRunning(), WorkerException::foreignSuspension().
+ * ARFA 1.3: P5. Spec V4.3.3: final, a kariricode/contract Configuration
+ * failure, built by named constructors.
  *
- * References: ADR-012 (Contract Exception Families and Service Provider).
+ * Preconditions: none.
  *
- * @since 4.0.0
+ * Thread-safety: an exception belongs to the call that threw it.
+ *
+ * Side effects: none.
+ *
+ * Example:
+ *
+ *     // a job that calls \Fiber::suspend() under FiberQueueWorker
+ *     // fails permanently with WorkerMisuseException 4033 as its cause
+ *
+ * References: KaririCode Spec V4.3.3 §8.4; ADR-005; ADR-012.
+ *
+ * @see https://www.php.net/manual/en/class.fiber.php
  */
-final class WorkerMisuseException extends WorkerException implements Configuration {}
+final class WorkerMisuseException extends ConfigurationException
+{
+    public static function foreignSuspension(): self
+    {
+        return new self(
+            QuCode::ForeignSuspension,
+            'The job suspended its fiber outside JobFibers::cooperate(); no event loop runs in this worker to resume it. Use EventLoopWorker for event-loop I/O.',
+        );
+    }
+}

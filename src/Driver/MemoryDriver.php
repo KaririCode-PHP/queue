@@ -11,7 +11,7 @@ use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\QueueStatus;
 use KaririCode\Queue\Enum\DriverCapability;
 use KaririCode\Queue\Enum\JobStatus;
-use KaririCode\Queue\Exception\QueueException;
+use KaririCode\Queue\Exception\InvalidConfigurationException;
 use Psr\Clock\ClockInterface;
 
 /**
@@ -43,6 +43,8 @@ use Psr\Clock\ClockInterface;
  *     use KaririCode\Queue\Driver\MemoryDriver;
  *
  *     $queue = new JobQueue(new MemoryDriver()); // tests and single-process scripts: nothing is shared or kept
+ *
+ * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/PointToPointChannel.html
  *
  * @since 4.0.0
  */
@@ -89,7 +91,7 @@ final class MemoryDriver implements QueueDriver
     #[\Override]
     public function push(string $queueName, JobEnvelope $envelope): void
     {
-        $jobId = (string) $envelope->id;
+        $jobId = $envelope->id->value;
         unset($this->processing[$queueName][$jobId]);
         $this->pending[$queueName][$jobId] = [
             'envelope' => $envelope,
@@ -119,7 +121,7 @@ final class MemoryDriver implements QueueDriver
         if ($selected === null) {
             return null;
         }
-        $jobId = (string) $selected->id;
+        $jobId = $selected->id->value;
         unset($this->pending[$queueName][$jobId]);
         $this->processing[$queueName][$jobId] = $selected;
 
@@ -214,7 +216,7 @@ final class MemoryDriver implements QueueDriver
     public function retryFailed(string $queueName, string $jobId): bool
     {
         foreach ($this->failed[$queueName] ?? [] as $index => $deadLetter) {
-            if ((string) $deadLetter->id !== $jobId) {
+            if ($deadLetter->id->value !== $jobId) {
                 continue;
             }
             array_splice($this->failed[$queueName], $index, 1);
@@ -272,7 +274,7 @@ final class MemoryDriver implements QueueDriver
      */
     private function settle(string $queueName, JobEnvelope $envelope, string $outcome): void
     {
-        $jobId = (string) $envelope->id;
+        $jobId = $envelope->id->value;
         $held = isset($this->processing[$queueName][$jobId]);
         unset($this->processing[$queueName][$jobId]);
         if ($held && $envelope->batchId !== null) {
@@ -292,10 +294,10 @@ final class MemoryDriver implements QueueDriver
     private static function assertPage(int $limit, int $offset): void
     {
         if ($limit < 1) {
-            throw QueueException::invalidConfiguration('limit', 'must be >= 1');
+            throw InvalidConfigurationException::invalidValue('limit', 'must be >= 1');
         }
         if ($offset < 0) {
-            throw QueueException::invalidConfiguration('offset', 'must be >= 0');
+            throw InvalidConfigurationException::invalidValue('offset', 'must be >= 0');
         }
     }
 

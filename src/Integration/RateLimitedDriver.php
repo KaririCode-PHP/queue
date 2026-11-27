@@ -46,7 +46,7 @@ use Psr\Clock\ClockInterface;
  * driver, which then writes; a denied call writes nothing.
  *
  * References: ADR-003 (Optional Ecosystem Bridges via suggest); ADR-004
- * (Middleware Pipeline over Stamp/Trait Patterns).
+ * (Middleware Pipeline over Stamp and Trait Patterns).
  *
  * Example:
  *
@@ -55,6 +55,8 @@ use Psr\Clock\ClockInterface;
  *
  *     // $rateLimiter: any KaririCode\Contract\Resilience\RateLimiter, e.g. from kariricode/rate-limiter
  *     $driver = new RateLimitedDriver(new RedisDriver($redis), $rateLimiter, keyPrefix: 'queue:');
+ *
+ * @see https://github.com/KaririCode-PHP/contract
  *
  * @since 4.0.0
  */

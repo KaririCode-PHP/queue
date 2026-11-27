@@ -19,8 +19,9 @@ use Random\Randomizer;
  * timer on the event loop for each poll, so it shares a single process
  * with HTTP servers, stream watchers and other timers on the same loop.
  *
- * Adaptive polling: an empty poll multiplies the interval (up to the
- * maximum); a processed job resets it to the base interval.
+ * Polling: after a job the worker polls again on the next loop tick; while
+ * the queue is empty it waits workerMinSleepMs, multiplied by
+ * workerBackoffMultiplier after each empty poll, up to workerMaxSleepMs.
  *
  * Lifecycle guarantees:
  *   - start() and stop() are idempotent.
@@ -48,7 +49,8 @@ use Random\Randomizer;
  *
  * References: ADR-003 (Optional Ecosystem Bridges via suggest); ADR-005
  * (Fiber-Native Workers for In-Process Concurrency); ADR-011 (Complexity
- * Budgets and Parameter Objects), ADR-016 (Context Propagation Through the Envelope).
+ * Budgets and Parameter Objects), ADR-016 (Context Propagation Through the
+ * Envelope).
  *
  * Example:
  *
@@ -59,6 +61,8 @@ use Random\Randomizer;
  *     $loop = LoopFactory::create();
  *     (new EventLoopWorker($loop, $queue, new QueueConfiguration(name: 'billing')))->start();
  *     $loop->run(); // polls the queue between the loop's other work
+ *
+ * @see https://github.com/KaririCode-PHP/eventloop
  *
  * @since 4.0.0
  */
@@ -77,6 +81,12 @@ final class EventLoopWorker implements ObservableWorker
     private readonly float $backoffMultiplier;
     private readonly ?MetricsCollector $metrics;
     private int $maxJobs = 0;
+
+    /** Jobs processed since the last start(): $maxJobs counts these */
+    private int $handled = 0;
+
+    /** Raised by start(): a poll from before a stop() and a new start() ends its chain */
+    private int $generation = 0;
 
     /**
      * Queue name and polling bounds come from the configuration
@@ -110,10 +120,12 @@ final class EventLoopWorker implements ObservableWorker
         }
 
         $this->maxJobs = $maxJobs;
+        $this->handled = 0;
         $this->running = true;
+        ++$this->generation;
         $this->currentIntervalMs = $this->baseIntervalMs;
         $this->metrics?->increment('queue.evloop_worker.started');
-        $this->scheduleNextPoll();
+        $this->scheduleNextPoll(0.0);
     }
 
     #[\Override]
@@ -140,58 +152,51 @@ final class EventLoopWorker implements ObservableWorker
         return $this->running;
     }
 
-    // ── Statistics ───────────────────────────────────────────────────────
-
     // ── Polling ──────────────────────────────────────────────────────────
 
-    private function scheduleNextPoll(): void
+    private function scheduleNextPoll(float $delayMs): void
     {
-        $this->timerId = $this->loop->delay($this->currentIntervalMs / 1000.0, function (): void {
+        $generation = $this->generation;
+        $this->timerId = $this->loop->delay($delayMs / 1000.0, function () use ($generation): void {
             $this->timerId = null; // fired — nothing left to cancel
-            $this->poll();
+            // In a fiber, a job may wait on the loop (a suspension) while the loop serves others
+            (new \Fiber(fn() => $this->poll($generation)))->start();
         });
     }
 
-    private function poll(): void
+    private function poll(int $generation): void
     {
-        if (!$this->running) {
-            return;
-        }
-
+        // A cancelled timer never fires (EventLoop::cancel()): stop() leaves no poll behind
         try {
-
             $result = $this->queue->processNext($this->queueName);
-
         } finally {
-
             $this->queue->clearContext(); // a job's context never reaches the next one (ADR-016)
-
         }
 
-        if ($result !== null) {
+        if ($result === null) {
+            // Idle: wait the current interval, then back off towards the maximum
+            $delayMs = $this->currentIntervalMs;
+            $this->currentIntervalMs = min($this->currentIntervalMs * $this->backoffMultiplier, $this->maxIntervalMs);
+        } else {
             ++$this->processedCount;
 
             if (!$result->success) {
                 ++$this->failedCount;
             }
 
-            $this->currentIntervalMs = $this->baseIntervalMs;
-
-            if ($this->maxJobs > 0 && $this->processedCount >= $this->maxJobs) {
+            if (++$this->handled === $this->maxJobs) {
                 $this->stop();
 
                 return;
             }
-        } else {
-            $this->currentIntervalMs = min(
-                $this->currentIntervalMs * $this->backoffMultiplier,
-                $this->maxIntervalMs,
-            );
+
+            $this->currentIntervalMs = $this->baseIntervalMs;
+            $delayMs = 0.0; // work found: poll again on the next tick
         }
 
-        // The job itself may have stopped the worker (e.g. token cancelled)
-        if ($this->isRunning()) {
-            $this->scheduleNextPoll();
+        // The job may have stopped the worker (a cancelled token), or a stop() and a start() came while it waited
+        if ($this->isRunning() && $generation === $this->generation) {
+            $this->scheduleNextPoll($delayMs);
         }
     }
 }

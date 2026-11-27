@@ -41,6 +41,11 @@ use KaririCode\Queue\Core\JobEnvelope;
  *
  *     $queue->registerHandler(SendInvoice::class, new SendInvoiceHandler());
  *
+ * References: ADR-004 (Middleware Pipeline over Stamp and Trait Patterns);
+ * ADR-008 (Failure Classification and Timeout Semantics).
+ *
+ * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/MessageEndpoint.html
+ *
  * @since 4.0.0
  */
 interface JobHandler

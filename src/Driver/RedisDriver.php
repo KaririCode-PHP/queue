@@ -12,9 +12,9 @@ use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\QueueStatus;
 use KaririCode\Queue\Enum\DriverCapability;
 use KaririCode\Queue\Enum\JobStatus;
-use KaririCode\Queue\Exception\DriverException;
-use KaririCode\Queue\Exception\QueueException;
-use KaririCode\Queue\Exception\SerializationException;
+use KaririCode\Queue\Exception\DriverFailureException;
+use KaririCode\Queue\Exception\InvalidConfigurationException;
+use KaririCode\Queue\Exception\MalformedPayloadException;
 use KaririCode\Queue\Serializer\JsonJobSerializer;
 use Psr\Clock\ClockInterface;
 
@@ -43,6 +43,13 @@ use Psr\Clock\ClockInterface;
  * Crash loops: each redelivery after an expired lease counts as a spent
  * attempt. A job that exhausts its retry budget this way is
  * dead-lettered without running again.
+ *
+ * Transactions: push(), pushBatch(), flush(), size(), status() and the
+ * quarantine of a poison payload each run in one MULTI/EXEC. Payloads are
+ * encoded before MULTI; a command that fails inside it discards the
+ * transaction, so the connection is never left in MULTI, and an EXEC that
+ * Redis aborted is reported (DriverFailureException 4017), never taken for
+ * success.
  *
  * Ordering: higher priority first, then FIFO by enqueue time. Jobs enqueued
  * in the same millisecond tie, and Redis breaks the tie by job ID; JobQueue
@@ -73,9 +80,10 @@ use Psr\Clock\ClockInterface;
  * queue's keys (hash-tagged {queue}): it writes jobs, moves them between
  * ready, delayed and reserved, and dead-letters or quarantines them.
  *
- * References: ADR-006 (Worker Resilience to Driver Faults); ADR-007 (Rate
- * Limiting Delegated to KaririCode\RateLimiter); ADR-013 (The Driver Owns
- * the Clock), ADR-015 (Monotonic Identifiers).
+ * References: ADR-003 (Optional Ecosystem Bridges via suggest); ADR-006
+ * (Worker Resilience to Driver Faults); ADR-009 (At-Least-Once Delivery in
+ * RedisDriver); ADR-013 (The Driver Owns the Clock); ADR-014 (Inspection and
+ * Batch Progress in the Driver); ADR-015 (Monotonic Identifiers).
  *
  * Example:
  *
@@ -88,6 +96,8 @@ use Psr\Clock\ClockInterface;
  *     $redis->connect('127.0.0.1');
  *     $serializer = new SignedJobSerializer(new JsonJobSerializer([SendInvoice::class]), $signingKey);
  *     $driver = new RedisDriver($redis, $serializer, new RedisDriverOptions(prefix: 'app:', leaseSeconds: 300));
+ *
+ * @see https://redis.io/docs/latest/develop/interact/programmability/eval-intro/
  *
  * @since 4.0.0
  */
@@ -298,10 +308,10 @@ final class RedisDriver implements QueueDriver
 
         try {
             $envelope = $this->serializer->deserialize($payload);
-        } catch (SerializationException $exception) {
+        } catch (MalformedPayloadException $exception) {
             $this->quarantine($queueName, $jobId, $payload);
 
-            throw DriverException::popFailed($queueName, $exception);
+            throw DriverFailureException::popFailed($queueName, $exception);
         }
 
         return $this->accountForCrashedDeliveries($queueName, $envelope, $deliveries);
@@ -330,14 +340,10 @@ final class RedisDriver implements QueueDriver
     #[\Override]
     public function size(string $queueName): int
     {
-        try {
-            $counts = $this->redis->multi()
-                ->zCard($this->key($queueName, 'ready'))
-                ->zCard($this->key($queueName, 'delayed'))
-                ->exec();
-        } catch (\RedisException $exception) {
-            throw DriverException::operationFailed('size', $queueName, $exception);
-        }
+        $counts = $this->transaction('size', $queueName, function (\Redis $redis) use ($queueName): void {
+            $redis->zCard($this->key($queueName, 'ready'));
+            $redis->zCard($this->key($queueName, 'delayed'));
+        });
 
         return self::sumOfFirst($counts, 2);
     }
@@ -345,21 +351,11 @@ final class RedisDriver implements QueueDriver
     #[\Override]
     public function flush(string $queueName): int
     {
-        try {
-            $result = $this->redis->multi()
-                ->zCard($this->key($queueName, 'ready'))
-                ->zCard($this->key($queueName, 'delayed'))
-                ->del(
-                    $this->key($queueName, 'ready'),
-                    $this->key($queueName, 'delayed'),
-                    $this->key($queueName, 'reserved'),
-                    $this->key($queueName, 'jobs'),
-                    $this->key($queueName, 'deliveries'),
-                )
-                ->exec();
-        } catch (\RedisException $exception) {
-            throw DriverException::operationFailed('flush', $queueName, $exception);
-        }
+        $result = $this->transaction('flush', $queueName, function (\Redis $redis) use ($queueName): void {
+            $redis->zCard($this->key($queueName, 'ready'));
+            $redis->zCard($this->key($queueName, 'delayed'));
+            $redis->del($this->jobKeys($queueName));
+        });
 
         return self::sumOfFirst($result, 2);
     }
@@ -376,13 +372,16 @@ final class RedisDriver implements QueueDriver
         try {
             $payloads = $this->redis->lRange($this->key($queueName, 'failed'), 0, $limit - 1);
         } catch (\RedisException $exception) {
-            throw DriverException::operationFailed('failed', $queueName, $exception);
+            throw DriverFailureException::operationFailed('failed', $queueName, $exception);
         }
 
         $envelopes = [];
 
         foreach (self::strings($payloads) as $payload) {
-            $envelopes[] = $this->serializer->deserialize($payload);
+            $envelope = $this->decodeRecord('0|' . $payload); // an undecodable dead letter is left out, as peek() does
+            if ($envelope !== null) {
+                $envelopes[] = $envelope;
+            }
         }
 
         return $envelopes;
@@ -396,7 +395,7 @@ final class RedisDriver implements QueueDriver
             $ids = self::strings($this->redis->zRange($this->key($queueName, 'ready'), $offset, $offset + $limit - 1));
             $records = $ids === [] ? [] : self::strings($this->redis->hMGet($this->key($queueName, 'jobs'), $ids));
         } catch (\RedisException $exception) {
-            throw DriverException::operationFailed('peek', $queueName, $exception);
+            throw DriverFailureException::operationFailed('peek', $queueName, $exception);
         }
         $envelopes = [];
         foreach ($records as $record) {
@@ -415,7 +414,7 @@ final class RedisDriver implements QueueDriver
         try {
             $record = $this->redis->hGet($this->key($queueName, 'jobs'), $jobId);
         } catch (\RedisException $exception) {
-            throw DriverException::operationFailed('find', $queueName, $exception);
+            throw DriverFailureException::operationFailed('find', $queueName, $exception);
         }
 
         return $this->decodeRecord($record);
@@ -443,7 +442,7 @@ final class RedisDriver implements QueueDriver
         try {
             $record = $this->redis->hGet($this->key($fromQueue, 'jobs'), $jobId);
         } catch (\RedisException $exception) {
-            throw DriverException::operationFailed('move', $fromQueue, $exception);
+            throw DriverFailureException::operationFailed('move', $fromQueue, $exception);
         }
         $envelope = $this->decodeRecord($record);
         // A batch job stays put: its progress is counted in its own queue (ADR-014)
@@ -471,11 +470,11 @@ final class RedisDriver implements QueueDriver
         try {
             $payloads = $this->redis->lRange($this->key($queueName, 'failed'), 0, -1);
         } catch (\RedisException $exception) {
-            throw DriverException::operationFailed('retryFailed', $queueName, $exception);
+            throw DriverFailureException::operationFailed('retryFailed', $queueName, $exception);
         }
         foreach (self::strings($payloads) as $payload) {
             $deadLetter = $this->decodeRecord('0|' . $payload);
-            if ($deadLetter === null || (string) $deadLetter->id !== $jobId) {
+            if ($deadLetter === null || $deadLetter->id->value !== $jobId) {
                 continue;
             }
             // Back in line first: a crash in between leaves a duplicate, never a lost job
@@ -497,15 +496,21 @@ final class RedisDriver implements QueueDriver
     #[\Override]
     public function status(string $queueName): QueueStatus
     {
-        $pending = $this->size($queueName);
-        try {
-            $processing = self::integer($this->redis->zCard($this->key($queueName, 'reserved')));
-            $failed = self::integer($this->redis->lLen($this->key($queueName, 'failed')));
-        } catch (\RedisException $exception) {
-            throw DriverException::operationFailed('status', $queueName, $exception);
-        }
+        // One transaction: the counts are a snapshot of a single moment
+        $counts = array_values($this->transaction('status', $queueName, function (\Redis $redis) use ($queueName): void {
+            $redis->zCard($this->key($queueName, 'ready'));
+            $redis->zCard($this->key($queueName, 'delayed'));
+            $redis->zCard($this->key($queueName, 'reserved'));
+            $redis->lLen($this->key($queueName, 'failed'));
+        }));
 
-        return new QueueStatus(name: $queueName, pending: $pending, capturedAt: $this->clock->now(), processing: $processing, failed: $failed);
+        return new QueueStatus(
+            name: $queueName,
+            pending: self::sumOfFirst($counts, 2),
+            capturedAt: $this->clock->now(),
+            processing: self::integer($counts[2] ?? null),
+            failed: self::integer($counts[3] ?? null),
+        );
     }
 
     #[\Override]
@@ -514,7 +519,7 @@ final class RedisDriver implements QueueDriver
         try {
             $counts = self::hash($this->redis->hGetAll($this->batchKey($queueName, $batchId)));
         } catch (\RedisException $exception) {
-            throw DriverException::operationFailed('batch', $queueName, $exception);
+            throw DriverFailureException::operationFailed('batch', $queueName, $exception);
         }
         if ($counts === []) {
             return null;
@@ -536,21 +541,18 @@ final class RedisDriver implements QueueDriver
      */
     private function pushAll(string $queueName, array $envelopes, bool $countBatches = false): void
     {
-        try {
-            $transaction = $this->redis->multi();
+        // Encoded before MULTI: a job that does not encode leaves the connection as it was
+        $payloads = array_map($this->serializer->serialize(...), $envelopes);
 
-            foreach ($envelopes as $envelope) {
-                $this->enqueue($transaction, $queueName, $envelope);
+        $this->transaction('push', $queueName, function (\Redis $redis) use ($queueName, $envelopes, $payloads, $countBatches): void {
+            foreach ($envelopes as $index => $envelope) {
+                $this->enqueue($redis, $queueName, $envelope, $payloads[$index]);
             }
 
             if ($countBatches) {
-                $this->countBatches($transaction, $queueName, $envelopes);
+                $this->countBatches($redis, $queueName, $envelopes);
             }
-
-            $transaction->exec();
-        } catch (\RedisException $exception) {
-            throw DriverException::pushFailed($queueName, $exception);
-        }
+        });
     }
 
     /**
@@ -559,28 +561,74 @@ final class RedisDriver implements QueueDriver
      * A push also releases any reservation of the same ID, so a retry
      * scheduled by JobQueue is never redelivered twice.
      */
-    private function enqueue(\Redis $transaction, string $queueName, JobEnvelope $envelope): void
+    private function enqueue(\Redis $redis, string $queueName, JobEnvelope $envelope, string $payload): void
     {
-        $jobId = (string) $envelope->id;
+        $jobId = $envelope->id->value;
         $now = $this->nowMs();
         $readyScore = $now - $envelope->priority->value * self::PRIORITY_WEIGHT;
 
-        $transaction
-            ->hSet($this->key($queueName, 'jobs'), $jobId, $readyScore . '|' . $this->serializer->serialize($envelope))
-            ->hDel($this->key($queueName, 'deliveries'), $jobId)
-            ->zRem($this->key($queueName, 'reserved'), $jobId);
+        $redis->hSet($this->key($queueName, 'jobs'), $jobId, $readyScore . '|' . $payload);
+        $redis->hDel($this->key($queueName, 'deliveries'), $jobId);
+        $redis->zRem($this->key($queueName, 'reserved'), $jobId);
 
         if ($envelope->isDelayed()) {
-            $transaction
-                ->zRem($this->key($queueName, 'ready'), $jobId)
-                ->zAdd($this->key($queueName, 'delayed'), $now + $envelope->delaySeconds * 1000, $jobId);
+            $redis->zRem($this->key($queueName, 'ready'), $jobId);
+            $redis->zAdd($this->key($queueName, 'delayed'), $now + $envelope->delaySeconds * 1000, $jobId);
+        } else {
+            $redis->zRem($this->key($queueName, 'delayed'), $jobId);
+            $redis->zAdd($this->key($queueName, 'ready'), $readyScore, $jobId);
+        }
+    }
 
-            return;
+    /**
+     * Runs $commands inside MULTI/EXEC and returns their replies. A failure
+     * before EXEC discards the transaction, so the connection never stays
+     * in MULTI mode, and an EXEC that Redis aborted is reported, not taken
+     * for success.
+     *
+     * @param \Closure(\Redis): void $commands
+     *
+     * @return array<array-key, mixed>
+     */
+    private function transaction(string $operation, string $queueName, \Closure $commands): array
+    {
+        try {
+            $this->redis->multi();
+
+            try {
+                $commands($this->redis);
+            } catch (\Throwable $error) {
+                $this->redis->discard();
+
+                throw $error;
+            }
+
+            $replies = $this->redis->exec();
+        } catch (\RedisException $exception) {
+            throw $operation === 'push'
+                ? DriverFailureException::pushFailed($queueName, $exception)
+                : DriverFailureException::operationFailed($operation, $queueName, $exception);
         }
 
-        $transaction
-            ->zRem($this->key($queueName, 'delayed'), $jobId)
-            ->zAdd($this->key($queueName, 'ready'), $readyScore, $jobId);
+        return $this->replies($replies, $operation, $queueName);
+    }
+
+    /**
+     * The replies of EXEC; phpredis returns false instead when Redis aborted
+     * the transaction (EXECABORT).
+     *
+     * @return array<array-key, mixed>
+     */
+    private function replies(mixed $replies, string $operation, string $queueName): array
+    {
+        if (\is_array($replies)) {
+            return $replies;
+        }
+
+        $error = $this->redis->getLastError() ?? 'EXEC returned no replies';
+        $this->redis->clearLastError(); // the next failure must not report this one's reason
+
+        throw DriverFailureException::transactionFailed($operation, $queueName, $error);
     }
 
     /**
@@ -593,7 +641,7 @@ final class RedisDriver implements QueueDriver
         $now = $this->nowMs();
 
         try {
-            $reply = $this->redis->eval(self::POP_SCRIPT, [
+            return self::reservation($this->redis->eval(self::POP_SCRIPT, [
                 $this->key($queueName, 'jobs'),
                 $this->key($queueName, 'ready'),
                 $this->key($queueName, 'delayed'),
@@ -602,22 +650,25 @@ final class RedisDriver implements QueueDriver
                 (string) $now,
                 (string) ($now + $this->leaseSeconds * 1000),
                 (string) self::MAINTENANCE_BATCH,
-            ], 5);
+            ], 5));
         } catch (\RedisException $exception) {
-            throw DriverException::popFailed($queueName, $exception);
+            throw DriverFailureException::popFailed($queueName, $exception);
+        }
+    }
+
+    /**
+     * The job ID, payload and delivery count the pop script returned, or
+     * null when it reserved nothing.
+     *
+     * @return array{string, string, int}|null
+     */
+    private static function reservation(mixed $reply): ?array
+    {
+        if (\is_array($reply) && isset($reply[0], $reply[1], $reply[2]) && \is_string($reply[0]) && \is_string($reply[1]) && \is_int($reply[2])) {
+            return [$reply[0], $reply[1], $reply[2]];
         }
 
-        if (!\is_array($reply)) {
-            return null;
-        }
-
-        $jobId = $reply[0] ?? null;
-        $payload = $reply[1] ?? null;
-        $deliveries = $reply[2] ?? null;
-
-        return \is_string($jobId) && \is_string($payload) && \is_int($deliveries)
-            ? [$jobId, $payload, $deliveries]
-            : null;
+        return null;
     }
 
     /**
@@ -642,27 +693,29 @@ final class RedisDriver implements QueueDriver
     private function quarantine(string $queueName, string $jobId, string $payload): void
     {
         try {
-            $this->redis->multi()
-                ->zRem($this->key($queueName, 'reserved'), $jobId)
-                ->hDel($this->key($queueName, 'jobs'), $jobId)
-                ->hDel($this->key($queueName, 'deliveries'), $jobId)
-                ->lPush($this->key($queueName, 'poison'), $payload)
-                ->exec();
-        } catch (\RedisException) {
+            $this->transaction('quarantine', $queueName, function (\Redis $redis) use ($queueName, $jobId, $payload): void {
+                $redis->zRem($this->key($queueName, 'reserved'), $jobId);
+                $redis->hDel($this->key($queueName, 'jobs'), $jobId);
+                $redis->hDel($this->key($queueName, 'deliveries'), $jobId);
+                $redis->lPush($this->key($queueName, 'poison'), $payload);
+            });
+        } catch (DriverFailureException) {
             // Left reserved: the lease expires and quarantine is retried on the next delivery
         }
     }
 
     /**
-     * Sum the leading integer replies of an EXEC result.
+     * The sum of the leading integer replies of an EXEC result.
+     *
+     * @param array<array-key, mixed> $replies
      */
-    private static function sumOfFirst(mixed $replies, int $count): int
+    private static function sumOfFirst(array $replies, int $count): int
     {
+        $replies = array_values($replies);
         $sum = 0;
 
         for ($index = 0; $index < $count; ++$index) {
-            $value = \is_array($replies) ? ($replies[$index] ?? 0) : 0;
-            $sum += \is_int($value) ? $value : 0;
+            $sum += isset($replies[$index]) && \is_int($replies[$index]) ? $replies[$index] : 0;
         }
 
         return $sum;
@@ -696,7 +749,7 @@ final class RedisDriver implements QueueDriver
             $this->key($queueName, 'failed'),
             $this->batchKey($queueName, $envelope->batchId ?? ''),
         ], [
-            (string) $envelope->id,
+            $envelope->id->value,
             $envelope->batchId === null ? '' : ($operation === 'acknowledge' ? 'completed' : 'failed'),
             (string) $this->batchTtlSeconds,
             $deadLetter,
@@ -716,16 +769,16 @@ final class RedisDriver implements QueueDriver
             $reply = self::scriptReply($this->redis->eval(self::SCRIPTS[$operation], [...$keys, ...$arguments], \count($keys)));
         } catch (\RedisException $exception) {
             throw match ($operation) {
-                'acknowledge' => DriverException::acknowledgeFailed($arguments[0] ?? '', $exception),
-                'fail' => DriverException::pushFailed($queueName . ':failed', $exception),
-                default => DriverException::operationFailed($operation, $queueName, $exception),
+                'acknowledge' => DriverFailureException::acknowledgeFailed($arguments[0] ?? '', $exception),
+                'fail' => DriverFailureException::pushFailed($queueName . ':failed', $exception),
+                default => DriverFailureException::operationFailed($operation, $queueName, $exception),
             };
         }
         $error = $reply === null ? $this->redis->getLastError() : null;
         if ($error !== null) {
             $this->redis->clearLastError();
 
-            throw DriverException::scriptFailed($operation, $queueName, $error);
+            throw DriverFailureException::scriptFailed($operation, $queueName, $error);
         }
 
         return $reply ?? 0;
@@ -762,7 +815,7 @@ final class RedisDriver implements QueueDriver
         }
         try {
             return $this->serializer->deserialize(substr($record, $separator + 1));
-        } catch (QueueException) {
+        } catch (MalformedPayloadException) {
             return null;
         }
     }
@@ -807,7 +860,7 @@ final class RedisDriver implements QueueDriver
     /**
      * @param list<JobEnvelope> $envelopes
      */
-    private function countBatches(\Redis $transaction, string $queueName, array $envelopes): void
+    private function countBatches(\Redis $redis, string $queueName, array $envelopes): void
     {
         // Keys of numeric batch IDs become integers in a PHP array: cast them back below
         /** @var array<array-key, int> $sizes */
@@ -819,18 +872,18 @@ final class RedisDriver implements QueueDriver
         }
         foreach ($sizes as $batchId => $size) {
             $key = $this->batchKey($queueName, (string) $batchId);
-            $transaction->hIncrBy($key, 'total', $size);
-            $transaction->expire($key, $this->batchTtlSeconds);
+            $redis->hIncrBy($key, 'total', $size);
+            $redis->expire($key, $this->batchTtlSeconds);
         }
     }
 
     private static function assertPage(int $limit, int $offset): void
     {
         if ($limit < 1) {
-            throw QueueException::invalidConfiguration('limit', 'must be >= 1');
+            throw InvalidConfigurationException::invalidValue('limit', 'must be >= 1');
         }
         if ($offset < 0) {
-            throw QueueException::invalidConfiguration('offset', 'must be >= 0');
+            throw InvalidConfigurationException::invalidValue('offset', 'must be >= 0');
         }
     }
 }

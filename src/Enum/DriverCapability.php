@@ -11,6 +11,27 @@ namespace KaririCode\Queue\Enum;
  * capabilities at runtime to adapt behavior without
  * unsupported-operation exceptions (ARFA 1.3 P4).
  *
+ * Preconditions: QueueDriver::supports() answers for one driver; a driver
+ * that does not support a capability still accepts the call and degrades (a
+ * delay runs at once, a pop does not block) rather than throwing.
+ *
+ * Thread-safety: enum cases are immutable.
+ *
+ * Side effects: none.
+ *
+ * Example:
+ *
+ *     use KaririCode\Queue\Enum\DriverCapability;
+ *
+ *     if (!$driver->supports(DriverCapability::DelayedDispatch)) {
+ *         throw new \LogicException('reminders need a driver with delays');
+ *     }
+ *
+ * References: ADR-009 (At-Least-Once Delivery in RedisDriver); ADR-014
+ * (Inspection and Batch Progress in the Driver).
+ *
+ * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/MessageChannel.html
+ *
  * @since 4.0.0
  */
 enum DriverCapability

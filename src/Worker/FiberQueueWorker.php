@@ -7,8 +7,8 @@ namespace KaririCode\Queue\Worker;
 use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
 use KaririCode\Queue\Contract\Worker;
 use KaririCode\Queue\Core\JobQueue;
-use KaririCode\Queue\Exception\JobException;
-use KaririCode\Queue\Exception\WorkerException;
+use KaririCode\Queue\Exception\UnprocessableJobException;
+use KaririCode\Queue\Exception\WorkerMisuseException;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 use Random\Randomizer;
@@ -25,7 +25,7 @@ use Random\Randomizer;
  * suspended by another scheduler (for instance an EventLoop Suspension
  * waiting for a socket) would never be resumed here, because no event loop
  * runs inside this worker. Such a job is failed permanently at its
- * suspension point (WorkerException 4033 as the cause) so it reaches the
+ * suspension point (WorkerMisuseException 4033 as the cause) so it reaches the
  * dead-letter queue with an explicit reason instead of holding a slot
  * forever. For event-loop I/O use EventLoopWorker (ADR-005).
  *
@@ -34,15 +34,16 @@ use Random\Randomizer;
  * the queue has them.
  *
  * On stop() the worker takes no new jobs and drains the running ones for up
- * to `workerDrainTimeoutSeconds`; fibers still alive after that are abandoned and
- * counted (queue.fiber_worker.abandoned). With RedisDriver their leases
- * expire and the jobs are redelivered (ADR-009).
+ * to `workerDrainTimeoutSeconds`; fibers still alive after that are
+ * abandoned and counted (queue.fiber_worker.abandoned). With RedisDriver
+ * their leases expire and the jobs are redelivered (ADR-009).
  *
  * Preconditions: jobs overlap only where handlers call
  * JobFibers::cooperate(); a job that suspends its fiber any other way fails
  * permanently (4033). Sleep bounds are in milliseconds and the memory limit
- * in MB; after stop(), in-flight jobs get workerDrainTimeoutSeconds to
- * finish before they are abandoned.
+ * in MB; run(maxJobs: N) takes N jobs in that run, 0 means no limit; after
+ * stop(), in-flight jobs get workerDrainTimeoutSeconds to finish before they
+ * are abandoned.
  *
  * Thread-safety: one run() at a time; its fibers share the JobQueue, the
  * driver and the handlers, which must tolerate interleaving at cooperate()
@@ -52,9 +53,11 @@ use Random\Randomizer;
  * between idle polls; records worker metrics. After each job it clears the
  * ContextStorage through JobQueue::clearContext().
  *
- * References: ADR-006 (Worker Resilience to Driver Faults); ADR-008 (Failure
+ * References: ADR-005 (Fiber-Native Workers for In-Process Concurrency);
+ * ADR-006 (Worker Resilience to Driver Faults); ADR-008 (Failure
  * Classification and Timeout Semantics); ADR-011 (Complexity Budgets and
- * Parameter Objects), ADR-016 (Context Propagation Through the Envelope).
+ * Parameter Objects); ADR-012 (Exceptions, the QU Code Block 4000–4099 and
+ * the Service Provider); ADR-016 (Context Propagation Through the Envelope).
  *
  * Example:
  *
@@ -65,14 +68,13 @@ use Random\Randomizer;
  *     $queue->registerHandler(ImportFeed::class, new ImportFeedHandler($worker->jobFibers)); // it calls cooperate()
  *     $worker->run();
  *
+ * @see https://www.php.net/manual/en/language.fibers.php
+ *
  * @since 4.0.0
  */
 final class FiberQueueWorker implements Worker
 {
     use MemoryGuard;
-
-    /** Suspend value that identifies a cooperative yield. */
-
 
     private bool $shouldRun = false;
     public readonly string $workerId;
@@ -124,13 +126,13 @@ final class FiberQueueWorker implements Worker
         $this->workerId = 'fiber-worker-' . bin2hex((new Randomizer())->getBytes(4));
     }
 
-
     // ── Lifecycle ────────────────────────────────────────────────────────
 
     #[\Override]
     public function run(int $maxJobs = 0): void
     {
         $this->shouldRun = true;
+        $this->taken = 0; // maxJobs counts the jobs of this run
         $this->metrics?->increment('queue.fiber_worker.started');
 
         // isRunning(): stop() may be called by a job or by spawnFibers() (maxJobs)
@@ -147,7 +149,7 @@ final class FiberQueueWorker implements Worker
             }
 
             // Idle: back off from the minimum to the maximum polling interval
-            usleep((int) ($sleepMs * 1000));
+            usleep((int) ($sleepMs * 1000.0));
             $sleepMs = min($sleepMs * $this->backoffMultiplier, $this->maxSleepMs);
         }
 
@@ -170,8 +172,6 @@ final class FiberQueueWorker implements Worker
         return $this->shouldRun;
     }
 
-    // ── Statistics ───────────────────────────────────────────────────────
-
     // ── Scheduling ───────────────────────────────────────────────────────
 
     private function spawnFibers(int $maxJobs): bool
@@ -180,9 +180,7 @@ final class FiberQueueWorker implements Worker
 
         while ($this->shouldRun && \count($this->fibers) < $this->concurrency) {
             if ($maxJobs > 0 && $this->taken >= $maxJobs) {
-                $this->shouldRun = false;
-
-                break;
+                break; // the run stops below
             }
 
             $envelope = $this->queue->tryPop($this->queueName);
@@ -210,7 +208,7 @@ final class FiberQueueWorker implements Worker
             $this->jobFibers->adopt($fiber);
             $id = spl_object_id($fiber);
             $this->fibers[$id] = $fiber;
-            $this->jobIds[$id] = (string) $envelope->id;
+            $this->jobIds[$id] = $envelope->id->value;
 
             $this->advance($fiber, static fn(\Fiber $running): mixed => $running->start());
         }
@@ -253,6 +251,7 @@ final class FiberQueueWorker implements Worker
         $id = spl_object_id($fiber);
 
         try {
+            /** @var mixed $suspendValue what the fiber passed to Fiber::suspend(), or null when it ended */
             $suspendValue = $step($fiber);
         } catch (\Throwable) {
             // processEnvelope() never throws; this guards against broken fiber state
@@ -283,7 +282,7 @@ final class FiberQueueWorker implements Worker
         }
 
         $this->metrics?->increment('queue.fiber_worker.foreign_suspension');
-        $failure = JobException::permanentFailure($this->jobIds[$id], WorkerException::foreignSuspension());
+        $failure = UnprocessableJobException::permanentFailure($this->jobIds[$id], WorkerMisuseException::foreignSuspension());
         $this->advance($fiber, static fn(\Fiber $running): mixed => $running->throw($failure), true);
     }
 

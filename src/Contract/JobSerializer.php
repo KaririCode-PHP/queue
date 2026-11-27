@@ -24,6 +24,10 @@ use KaririCode\Queue\Core\JobEnvelope;
  *     $payload = $serializer->serialize($envelope);   // the string the driver stores
  *     $restored = $serializer->deserialize($payload); // the same envelope back
  *
+ * References: ADR-010 (Payload Integrity for Serialized Jobs).
+ *
+ * @see https://cwe.mitre.org/data/definitions/502.html
+ *
  * @since 4.0.0
  */
 interface JobSerializer

@@ -16,10 +16,15 @@ use KaririCode\Queue\ValueObject\DispatchOptions;
 /**
  * Promise-based queue dispatcher for reactive pipelines.
  *
- * Wraps JobQueue::dispatch() to return a Promise<JobEnvelope>
- * that resolves when the job is successfully enqueued (not when it
- * completes — that would require a result-back channel). This enables
- * fire-and-forget chaining:
+ * Wraps JobQueue::dispatch() to return a Promise<JobEnvelope> that resolves
+ * when the job is enqueued, not when it completes (that would need a channel
+ * back from the worker), so a pipeline can chain on the enqueueing without
+ * waiting for the job.
+ *
+ * Preconditions: the loop must run for the promise to settle; the promise
+ * reports the enqueueing, never the job's own outcome.
+ *
+ * Thread-safety: one loop: call it from that loop's code or fibers.
  *
  * Example:
  *
@@ -28,8 +33,8 @@ use KaririCode\Queue\ValueObject\DispatchOptions;
  *
  *     $dispatcher = new PromiseDispatcher($queue, $loop);
  *     $dispatcher->dispatch(new SendInvoice(42))
- *         ->then(static fn (JobEnvelope $envelope) => error_log("queued {$envelope->id}"))
- *         ->catch(static fn (\Throwable $error) => error_log("not queued: {$error->getMessage()}"));
+ *         ->then(static fn (JobEnvelope $envelope) => $logger->info('queued', ['id' => $envelope->id->value]))
+ *         ->catch(static fn (\Throwable $error) => $logger->error('not queued', ['exception' => $error]));
  *
  * For job completion tracking, use the PSR-14 event bridge
  * (EventDispatchBridge) which emits JobProcessed/JobFailed events.
@@ -40,6 +45,8 @@ use KaririCode\Queue\ValueObject\DispatchOptions;
  * the envelope or the failure.
  *
  * References: ADR-003 (Optional Ecosystem Bridges via suggest).
+ *
+ * @see https://promisesaplus.com/
  *
  * @since 4.0.0
  */

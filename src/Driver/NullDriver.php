@@ -21,6 +21,8 @@ use Psr\Clock\ClockInterface;
  *
  * Thread-safety: a counter in process memory.
  *
+ * Side effects: push() and pushBatch() raise pushCount; nothing is stored.
+ *
  * Example:
  *
  *     use KaririCode\Queue\Core\JobQueue;
@@ -31,6 +33,8 @@ use Psr\Clock\ClockInterface;
  *     assert($driver->pushCount === 1); // accepted, counted and discarded
  *
  * References: ADR-014 (Inspection and Batch Progress in the Driver).
+ *
+ * @see https://en.wikipedia.org/wiki/Null_object_pattern
  *
  * @since 4.0.0
  */

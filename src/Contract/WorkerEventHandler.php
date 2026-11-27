@@ -35,6 +35,11 @@ use KaririCode\Queue\Core\JobEnvelope;
  *     // EventDispatchBridge is the bundled implementation: it forwards to PSR-14
  *     $telemetry = new QueueTelemetry(events: new EventDispatchBridge($psr14Dispatcher));
  *
+ * References: ADR-003 (Optional Ecosystem Bridges via suggest); ADR-006
+ * (Worker Resilience to Driver Faults).
+ *
+ * @see https://www.php-fig.org/psr/psr-14/
+ *
  * @since 4.0.0
  */
 interface WorkerEventHandler

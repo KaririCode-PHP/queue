@@ -15,7 +15,16 @@ namespace KaririCode\Queue\Contract;
  * handler (JobHandler), following Symfony Messenger's proven
  * pattern with cleaner PHP 8.4 typing.
  *
- * References: ADR-004 (Middleware Pipeline over Stamp/Trait Patterns);
+ * Preconditions: a job carries data only, and that data must survive the
+ * configured JobSerializer — no closures, resources or open connections;
+ * handlers are found by the job's class name.
+ *
+ * Thread-safety: make it immutable (a readonly class), so the same instance
+ * can be serialized and handled anywhere.
+ *
+ * Side effects: none; work happens in its JobHandler.
+ *
+ * References: ADR-004 (Middleware Pipeline over Stamp and Trait Patterns);
  * ADR-011 (Complexity Budgets and Parameter Objects).
  *
  * Example:
@@ -26,6 +35,8 @@ namespace KaririCode\Queue\Contract;
  *     {
  *         public function __construct(public int $invoiceId) {}
  *     }
+ *
+ * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/CommandMessage.html
  *
  * @since 4.0.0
  */

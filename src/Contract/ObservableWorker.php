@@ -18,9 +18,16 @@ namespace KaririCode\Queue\Contract;
  * Thread-safety: the counters live in the worker's process: read them there
  * (WorkerPool sums them); other processes do not see them.
  *
+ * Side effects: none of its own: reading the identity and the counters
+ * changes nothing.
+ *
  * Example:
  *
  *     printf("%s: %d processed, %d failed\n", $worker->workerId, $worker->processedCount, $worker->failedCount);
+ *
+ * References: ADR-005 (Fiber-Native Workers for In-Process Concurrency).
+ *
+ * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/CompetingConsumers.html
  *
  * @since 4.0.0
  */

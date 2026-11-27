@@ -15,26 +15,28 @@ use Random\Randomizer;
 /**
  * Long-running worker that polls a queue and processes jobs.
  *
- * Features adaptive polling: when the queue is empty, the sleep
- * interval increases exponentially (up to maxSleep). When jobs
- * are found, it resets to minSleep. This reduces CPU and I/O
- * pressure during idle periods (ARFA 1.3 P3 — Adaptive Context).
+ * Adaptive polling: after a job the next poll follows at once; while the
+ * queue is empty the worker sleeps workerMinSleepMs, multiplied by
+ * workerBackoffMultiplier after each empty poll, up to workerMaxSleepMs.
+ * This reduces CPU and I/O pressure during idle periods without throttling
+ * a busy queue (ARFA 1.3 P3, Adaptive Context).
  *
- * Preconditions: run() blocks; sleep bounds are in milliseconds
- * (workerMinSleepMs up to workerMaxSleepMs) and the memory limit in MB,
- * checked after each job; run(maxJobs: 0) means no limit, and a stopped
- * worker can run again.
+ * Preconditions: run() blocks; sleep bounds are in milliseconds and the
+ * memory limit in MB, checked after each job; run(maxJobs: N) returns after
+ * N jobs of that run, 0 means no limit, and a stopped worker can run again.
  *
  * Thread-safety: one run() at a time per instance.
  *
  * Side effects: run() blocks in a polling loop, sleeping between empty polls;
- * emits lifecycle callbacks and metrics. After each job it clears the
+ * emits lifecycle callbacks, fail-open (a listener that throws is counted as
+ * queue.events.listener_error), and metrics. After each job it clears the
  * ContextStorage through JobQueue::clearContext().
  *
  * References: ADR-005 (Fiber-Native Workers for In-Process Concurrency);
  * ADR-006 (Worker Resilience to Driver Faults); ADR-011 (Complexity Budgets
- * and Parameter Objects); ADR-012 (Contract Exception Families and Service
- * Provider), ADR-016 (Context Propagation Through the Envelope).
+ * and Parameter Objects); ADR-012 (Exceptions, the QU Code Block 4000–4099
+ * and the Service Provider), ADR-016 (Context Propagation Through the
+ * Envelope).
  *
  * Example:
  *
@@ -42,6 +44,8 @@ use Random\Randomizer;
  *     use KaririCode\Queue\Worker\QueueWorker;
  *
  *     (new QueueWorker($queue, new QueueConfiguration(name: 'billing', workerMemoryLimitMb: 256)))->run();
+ *
+ * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/PollingConsumer.html
  *
  * @since 4.0.0
  */
@@ -86,46 +90,74 @@ final class QueueWorker implements Worker
     public function run(int $maxJobs = 0): void
     {
         $this->shouldRun = true;
-        $this->eventHandler?->onWorkerStarted($this->workerId, $this->queueName);
+        $this->emit(fn(WorkerEventHandler $events) => $events->onWorkerStarted($this->workerId, $this->queueName));
         $this->metrics?->increment('queue.worker.started');
 
         $sleepMs = $this->minSleepMs;
+        $handled = 0;
 
-        while ($this->shouldRun) {
-            try {
-                $result = $this->queue->processNext($this->queueName);
-            } finally {
-                $this->queue->clearContext(); // a job's context never reaches the next one (ADR-016)
-            }
-
-            if ($result !== null) {
-                ++$this->processedCount;
-
-                if (!$result->success) {
-                    ++$this->failedCount;
-                }
-
-                $sleepMs = $this->minSleepMs;
-
-                if ($maxJobs > 0 && $this->processedCount >= $maxJobs) {
-                    break;
-                }
-            } else {
-                $this->eventHandler?->onQueueEmpty($this->queueName);
+        while ($this->isRunning()) { // stop() runs from a signal handler or a job
+            if (!$this->processOne()) {
+                // Idle: back off from the minimum to the maximum polling interval
+                $this->emit(fn(WorkerEventHandler $events) => $events->onQueueEmpty($this->queueName));
+                usleep((int) ($sleepMs * 1000.0));
                 $sleepMs = min($sleepMs * $this->backoffMultiplier, $this->maxSleepMs);
+
+                continue;
             }
 
-            if ($this->memoryExceeded()) {
+            $sleepMs = $this->minSleepMs; // a queue with work is polled again at once
+
+            if (++$handled === $maxJobs || $this->memoryExceeded()) {
                 break;
             }
-
-            usleep((int) ($sleepMs * 1000));
         }
 
         $this->shouldRun = false;
-        $this->eventHandler?->onWorkerStopped($this->workerId);
+        $this->emit(fn(WorkerEventHandler $events) => $events->onWorkerStopped($this->workerId));
         $this->metrics?->increment('queue.worker.stopped');
         $this->metrics?->gauge('queue.worker.jobs_processed', $this->processedCount);
+    }
+
+    /**
+     * Deliver a lifecycle callback; a listener that throws never stops the
+     * worker (ADR-006).
+     *
+     * @param \Closure(WorkerEventHandler): void $callback
+     */
+    private function emit(\Closure $callback): void
+    {
+        if ($this->eventHandler === null) {
+            return;
+        }
+
+        try {
+            $callback($this->eventHandler);
+        } catch (\Throwable) {
+            $this->metrics?->increment('queue.events.listener_error');
+        }
+    }
+
+    /** Process the next job, if there is one; false when the queue had none. */
+    private function processOne(): bool
+    {
+        try {
+            $result = $this->queue->processNext($this->queueName);
+        } finally {
+            $this->queue->clearContext(); // a job's context never reaches the next one (ADR-016)
+        }
+
+        if ($result === null) {
+            return false;
+        }
+
+        ++$this->processedCount;
+
+        if (!$result->success) {
+            ++$this->failedCount;
+        }
+
+        return true;
     }
 
     #[\Override]

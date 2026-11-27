@@ -7,14 +7,24 @@ namespace KaririCode\Queue\Core;
 /**
  * Immutable result of job processing.
  *
+ * Preconditions: success is false exactly when the job threw; errorMessage
+ * and exception then describe the failure, and durationMs covers the
+ * middleware and the handler.
+ *
+ * Thread-safety: immutable.
+ *
+ * Side effects: none.
+ *
  * References: ADR-006 (Worker Resilience to Driver Faults).
  *
  * Example:
  *
  *     $result = $queue->processNext('billing');
  *     if ($result !== null && !$result->success) {
- *         error_log("job failed after {$result->durationMs} ms: {$result->errorMessage}");
+ *         $logger->warning('job failed', ['ms' => $result->durationMs, 'error' => $result->errorMessage]);
  *     }
+ *
+ * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/PollingConsumer.html
  *
  * @since 4.0.0
  */

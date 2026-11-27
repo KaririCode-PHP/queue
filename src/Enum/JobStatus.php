@@ -12,6 +12,25 @@ namespace KaririCode\Queue\Enum;
  *                        → Failed → Retrying → Processing
  *                                 → DeadLetter (max retries exceeded)
  *
+ * Preconditions: a status is set by JobQueue and the drivers as the job
+ * moves; Completed and DeadLetter are terminal (isTerminal()).
+ *
+ * Thread-safety: enum cases are immutable.
+ *
+ * Side effects: none.
+ *
+ * Example:
+ *
+ *     use KaririCode\Queue\Enum\JobStatus;
+ *
+ *     foreach ($queue->driver->failed('billing') as $deadLetter) {
+ *         assert($deadLetter->status === JobStatus::DeadLetter);
+ *     }
+ *
+ * References: ADR-008 (Failure Classification and Timeout Semantics).
+ *
+ * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/DeadLetterChannel.html
+ *
  * @since 4.0.0
  */
 enum JobStatus: string

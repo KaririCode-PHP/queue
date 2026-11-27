@@ -9,7 +9,8 @@ use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobIdentifier;
 use KaririCode\Queue\Enum\JobPriority;
 use KaririCode\Queue\Enum\JobStatus;
-use KaririCode\Queue\Exception\SerializationException;
+use KaririCode\Queue\Exception\MalformedPayloadException;
+use KaririCode\Queue\Exception\SerializerMisuseException;
 
 /**
  * Native PHP serialization of the whole envelope.
@@ -19,12 +20,25 @@ use KaririCode\Queue\Exception\SerializationException;
  * or $allowedClasses when the backend is not exclusively written by this
  * application (ADR-010). The envelope's own classes are always allowed.
  *
+ * Preconditions: deserialize() reads payloads this serializer wrote; with
+ * $allowedClasses only those job classes are instantiated, besides the
+ * envelope's own.
+ *
+ * Thread-safety: stateless.
+ *
+ * Side effects: deserialize() runs unserialize(), which may call a class's
+ * __unserialize() or __wakeup().
+ *
  * Example:
  *
  *     use KaririCode\Queue\Serializer\PhpJobSerializer;
  *
  *     // unserialize() limited to the listed classes; sign payloads that cross a trust boundary
  *     $serializer = new PhpJobSerializer([SendInvoice::class]);
+ *
+ * References: ADR-010 (Payload Integrity for Serialized Jobs).
+ *
+ * @see https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html
  *
  * @since 4.0.0
  */
@@ -52,7 +66,7 @@ final class PhpJobSerializer implements JobSerializer
         try {
             return \serialize($envelope);
         } catch (\Throwable $throwable) {
-            throw SerializationException::encodeFailed((string) $envelope->id, $throwable);
+            throw SerializerMisuseException::encodeFailed($envelope->id->value, $throwable);
         }
     }
 
@@ -66,7 +80,7 @@ final class PhpJobSerializer implements JobSerializer
         $result = UnserializeGuard::unserialize($payload, $allowed);
 
         if (!$result instanceof JobEnvelope) {
-            throw SerializationException::decodeFailed('payload did not deserialize to an allowed JobEnvelope');
+            throw MalformedPayloadException::decodeFailed('payload did not deserialize to an allowed JobEnvelope');
         }
 
         return $result;

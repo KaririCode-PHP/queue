@@ -11,19 +11,28 @@ use KaririCode\Queue\Core\JobEnvelope;
  * Structured logging middleware for job lifecycle events.
  *
  * Logs job start, completion (with duration), and failure
- * using a PSR-3-compatible callable. Falls back to error_log()
- * when no logger is configured.
+ * through the callable it is given; a PSR-3 logger fits behind one.
  *
- * Side effects: writes a line when a job starts, finishes or fails, through
- * the given logger (error_log() by default).
+ * Side effects: calls the logger when a job starts, finishes or fails.
+ *
+ * Preconditions: the logger takes a message and a context array, as PSR-3's
+ * log methods do; the context holds the job ID, class, attempt and queue,
+ * plus the duration and the failure's message when the job ends.
+ *
+ * Thread-safety: holds only the logger; one instance may serve every queue
+ * of the process.
  *
  * Example:
  *
  *     use KaririCode\Queue\Middleware\LoggingMiddleware;
  *
  *     $queue->addMiddleware(new LoggingMiddleware(static function (string $message, array $context) use ($logger): void {
- *         $logger->info($message, $context); // a PSR-3 logger instead of error_log()
+ *         $logger->info($message, $context); // e.g. a PSR-3 logger
  *     }));
+ *
+ * References: ADR-004 (Middleware Pipeline over Stamp and Trait Patterns).
+ *
+ * @see https://www.php-fig.org/psr/psr-3/
  *
  * @since 4.0.0
  */
@@ -33,22 +42,18 @@ final class LoggingMiddleware implements JobMiddleware
     private readonly \Closure $logger;
 
     /**
-     * @param (callable(string, array<string, mixed>): void)|null $logger
+     * @param callable(string, array<string, mixed>): void $logger receives the message and its context, as PSR-3's log methods do
      */
-    public function __construct(?callable $logger = null)
+    public function __construct(callable $logger)
     {
-        $this->logger = $logger === null
-            ? static function (string $message, array $context): void {
-                error_log("[Queue] {$message} " . json_encode($context));
-            }
-        : \Closure::fromCallable($logger);
+        $this->logger = $logger(...);
     }
 
     #[\Override]
     public function process(JobEnvelope $envelope, callable $next): void
     {
         $context = [
-            'job_id' => (string) $envelope->id,
+            'job_id' => $envelope->id->value,
             'job_class' => $envelope->job::class,
             'attempt' => $envelope->attempts, // already counts this run
             'queue' => $envelope->queueName,

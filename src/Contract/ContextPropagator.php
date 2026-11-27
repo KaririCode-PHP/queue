@@ -51,6 +51,8 @@ namespace KaririCode\Queue\Contract;
  *
  * References: ADR-016 (Context Propagation Through the Envelope).
  *
+ * @see https://www.w3.org/TR/trace-context/
+ *
  * @since 4.0.0
  */
 interface ContextPropagator

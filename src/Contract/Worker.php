@@ -27,6 +27,8 @@ namespace KaririCode\Queue\Contract;
  *
  *     $worker->run(maxJobs: 1_000); // returns after 1 000 jobs, a stop() or the memory limit
  *
+ * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/PollingConsumer.html
+ *
  * @since 4.0.0
  */
 interface Worker extends ObservableWorker

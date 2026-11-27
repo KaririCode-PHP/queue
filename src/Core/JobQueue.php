@@ -15,8 +15,8 @@ use KaririCode\Queue\Contract\JobMiddleware;
 use KaririCode\Queue\Contract\QueueDriver;
 use KaririCode\Queue\Contract\WorkerEventHandler;
 use KaririCode\Queue\Enum\JobStatus;
-use KaririCode\Queue\Exception\DriverException;
-use KaririCode\Queue\Exception\JobException;
+use KaririCode\Queue\Exception\DriverFailureException;
+use KaririCode\Queue\Exception\UnprocessableJobException;
 use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
@@ -34,7 +34,7 @@ use KaririCode\Queue\ValueObject\QueueTelemetry;
  *   - A handler failure is retried with the BackoffStrategy delay while
  *     attempts <= maxRetries (total attempts = maxRetries + 1), then the
  *     job is dead-lettered.
- *   - Permanent failures (JobException::isPermanent()) skip retries.
+ *   - Permanent failures (UnprocessableJobException) skip retries.
  *   - A job whose handler succeeded is never re-run because its
  *     acknowledgement failed; any redelivery follows the driver's own
  *     at-least-once semantics.
@@ -62,8 +62,11 @@ use KaririCode\Queue\ValueObject\QueueTelemetry;
  * the ContextStorage.
  *
  * References: ADR-003 (Optional Ecosystem Bridges via suggest); ADR-011
- * (Complexity Budgets and Parameter Objects); ADR-012 (Contract Exception
- * Families and Service Provider); ADR-013 (The Driver Owns the Clock), ADR-014 (Inspection and Batch Progress in the Driver), ADR-015 (Monotonic Identifiers), ADR-016 (Context Propagation Through the Envelope).
+ * (Complexity Budgets and Parameter Objects); ADR-012 (Exceptions, the QU
+ * Code Block 4000–4099 and the Service Provider); ADR-013 (The Driver Owns
+ * the Clock), ADR-014 (Inspection and Batch Progress in the Driver), ADR-015
+ * (Monotonic Identifiers), ADR-016 (Context Propagation Through the
+ * Envelope).
  *
  * Example:
  *
@@ -76,11 +79,14 @@ use KaririCode\Queue\ValueObject\QueueTelemetry;
  *     $queue->dispatch(new SendInvoice(42), new DispatchOptions(queue: 'billing', maxRetries: 5));
  *     $result = $queue->processNext('billing'); // one job through the middleware and its handler
  *
+ * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/DeadLetterChannel.html
+ *
  * @since 4.0.0
  */
 final class JobQueue
 {
-    private string $defaultQueue = 'default';
+    /** QueueConfiguration::$name: the queue of a dispatch or poll that names none */
+    private readonly string $defaultQueue;
 
     /** @var array<class-string<Job>, JobHandler> */
     private array $handlers = [];
@@ -117,11 +123,6 @@ final class JobQueue
     }
 
     // ── Configuration ────────────────────────────────────────────────────
-
-    public function setDefaultQueue(string $name): void
-    {
-        $this->defaultQueue = $name;
-    }
 
     /**
      * @param class-string<Job> $jobClass
@@ -161,9 +162,9 @@ final class JobQueue
         try {
             $this->driver->push($queue, $envelope);
         } catch (\Throwable $throwable) {
-            throw $throwable instanceof DriverException
+            throw $throwable instanceof DriverFailureException
                 ? $throwable
-                : DriverException::pushFailed($queue, $throwable);
+                : DriverFailureException::pushFailed($queue, $throwable);
         }
 
         $this->metrics?->recordLatency('queue.dispatch.duration', self::elapsedMs($start));
@@ -205,9 +206,9 @@ final class JobQueue
         try {
             $this->driver->pushBatch($queue, $envelopes);
         } catch (\Throwable $throwable) {
-            throw $throwable instanceof DriverException
+            throw $throwable instanceof DriverFailureException
                 ? $throwable
-                : DriverException::pushFailed($queue, $throwable);
+                : DriverFailureException::pushFailed($queue, $throwable);
         }
 
         $this->metrics?->increment('queue.batch_dispatched');
@@ -329,7 +330,9 @@ final class JobQueue
 
         foreach (array_reverse($this->middleware) as $middleware) {
             $next = $chain;
-            $chain = static fn(JobEnvelope $env) => $middleware->process($env, $next);
+            $chain = static function (JobEnvelope $env) use ($middleware, $next): void {
+                $middleware->process($env, $next);
+            };
         }
 
         $chain($envelope);
@@ -338,7 +341,7 @@ final class JobQueue
     private function resolveHandler(Job $job): JobHandler
     {
         return $this->handlers[$job::class]
-            ?? throw JobException::handlerNotFound($job::class);
+            ?? throw UnprocessableJobException::handlerNotFound($job::class);
     }
 
     // ── Failure Handling ─────────────────────────────────────────────────
@@ -349,7 +352,7 @@ final class JobQueue
         \Throwable $throwable,
         float $durationMs,
     ): JobResult {
-        $permanent = $throwable instanceof JobException && $throwable->isPermanent();
+        $permanent = $throwable instanceof UnprocessableJobException;
         $failed = $envelope->withFailed(self::failureReason($throwable), $this->driver->clock->now());
 
         $this->metrics?->recordLatency('queue.job.duration', $durationMs);
@@ -430,7 +433,7 @@ final class JobQueue
      */
     private static function failureReason(\Throwable $throwable): string
     {
-        $cause = $throwable instanceof JobException && $throwable->isPermanent()
+        $cause = $throwable instanceof UnprocessableJobException
             ? $throwable->getPrevious()
             : null;
 

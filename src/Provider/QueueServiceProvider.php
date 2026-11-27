@@ -13,7 +13,6 @@ use KaririCode\Queue\Contract\QueueDriver;
 use KaririCode\Queue\Contract\QueueInspector;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Driver\MemoryDriver;
-use KaririCode\Queue\Middleware\LoggingMiddleware;
 use KaririCode\Queue\Middleware\RetryMiddleware;
 use KaririCode\Queue\Middleware\TimeoutMiddleware;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
@@ -27,9 +26,20 @@ use KaririCode\Queue\Worker\WorkerPool;
  * Provides sensible defaults for quick setup while allowing
  * full customization via constructor parameters.
  *
- * References: ADR-004 (Middleware Pipeline over Stamp/Trait Patterns);
- * ADR-011 (Complexity Budgets and Parameter Objects); ADR-012 (Contract
- * Exception Families and Service Provider).
+ * Preconditions: register() takes the driver, telemetry and backoff from the
+ * container when bound (QueueDriver, QueueTelemetry, BackoffStrategy) and
+ * uses MemoryDriver, an in-memory metrics collector and ExponentialBackoff
+ * otherwise; create() builds the same JobQueue without a container.
+ *
+ * Thread-safety: the JobQueue and WorkerPool it binds are singletons of the
+ * container; give each process its own container.
+ *
+ * Side effects: register() adds bindings and resolves nothing; create()
+ * builds a JobQueue with the timeout and retry middleware.
+ *
+ * References: ADR-004 (Middleware Pipeline over Stamp and Trait Patterns);
+ * ADR-011 (Complexity Budgets and Parameter Objects); ADR-012 (Exceptions,
+ * the QU Code Block 4000–4099 and the Service Provider).
  *
  * Example:
  *
@@ -39,6 +49,8 @@ use KaririCode\Queue\Worker\WorkerPool;
  *     $queue = QueueServiceProvider::create(driver: $driver); // without a container
  *
  *     (new QueueServiceProvider(new QueueConfiguration(name: 'mail')))->register($container); // with one
+ *
+ * @see https://github.com/KaririCode-PHP/contract
  *
  * @since 4.0.0
  */
@@ -50,10 +62,11 @@ final class QueueServiceProvider implements ServiceProvider
 
     /**
      * Binds the configuration, a JobQueue singleton with the default
-     * middleware, a QueueWorker factory and a WorkerPool singleton. The
-     * driver, telemetry and backoff are taken from the container when bound
-     * (QueueDriver, QueueTelemetry, BackoffStrategy) and default otherwise.
-     * Only binds: nothing is resolved until the services are requested.
+     * middleware, a QueueWorker factory, a WorkerPool singleton and the
+     * QueueInspector (the queue's driver). The driver, telemetry and backoff
+     * are taken from the container when bound (QueueDriver, QueueTelemetry,
+     * BackoffStrategy) and default otherwise. Only binds: nothing is
+     * resolved until the services are requested.
      */
     #[\Override]
     public function register(BindableContainer $container): void
@@ -79,12 +92,11 @@ final class QueueServiceProvider implements ServiceProvider
         );
         $container->bind(WorkerPool::class, static fn(): WorkerPool => new WorkerPool(), singleton: true);
 
-        $container->bind(QueueInspector::class, static function (BindableContainer $c): QueueInspector {
-            $queue = $c->get(JobQueue::class);
-            \assert($queue instanceof JobQueue);
-
-            return $queue->driver;
-        }, singleton: true);
+        $container->bind(
+            QueueInspector::class,
+            static fn(BindableContainer $c): QueueInspector => (self::find($c, JobQueue::class) ?? self::create())->driver,
+            singleton: true,
+        );
     }
 
     /** Nothing to wire after registration: handlers are registered by the application. */
@@ -112,9 +124,9 @@ final class QueueServiceProvider implements ServiceProvider
     }
 
     /**
-     * A JobQueue with the default middleware: logging, the configured job
-     * timeout and failure classification. Build `new JobQueue(...)`
-     * directly for a manager without middleware.
+     * A JobQueue with the default middleware: the configured job timeout,
+     * then failure classification (ADR-004). Build `new JobQueue(...)`
+     * directly for a queue without middleware.
      */
     public static function create(
         ?QueueDriver $driver = null,
@@ -126,7 +138,6 @@ final class QueueServiceProvider implements ServiceProvider
         $telemetry ??= new QueueTelemetry(new InMemoryMetricsCollector());
 
         $queue = new JobQueue($driver ?? new MemoryDriver(), $config, $telemetry, $backoff ?? new ExponentialBackoff());
-        $queue->addMiddleware(new LoggingMiddleware());
         $queue->addMiddleware(new TimeoutMiddleware($config->jobTimeoutSeconds, $telemetry->metrics));
         $queue->addMiddleware(new RetryMiddleware());
 

@@ -16,8 +16,16 @@ use Psr\EventDispatcher\EventDispatcherInterface;
 /**
  * Bridges worker events to PSR-14 EventDispatcher.
  *
- * Side effects: dispatches a PSR-14 event for each lifecycle callback; the
- * queue calls it fail-open, so a listener that throws never fails a job.
+ * Side effects: dispatches a PSR-14 event for each job callback and for a
+ * worker start; the queue calls it fail-open, so a listener that throws
+ * never fails a job.
+ *
+ * Preconditions: the dispatcher is the application's PSR-14 dispatcher; the
+ * bridge maps each WorkerEventHandler callback to one event class of Event\
+ * and ignores the callbacks it has none for.
+ *
+ * Thread-safety: holds only the dispatcher; it runs in the process of the
+ * queue that calls it.
  *
  * References: ADR-003 (Optional Ecosystem Bridges via suggest).
  *
@@ -29,6 +37,8 @@ use Psr\EventDispatcher\EventDispatcherInterface;
  *
  *     $events = new EventDispatchBridge($psr14Dispatcher);
  *     $queue = QueueServiceProvider::create(driver: $driver, telemetry: new QueueTelemetry(events: $events));
+ *
+ * @see https://www.php-fig.org/psr/psr-14/
  *
  * @since 4.0.0
  */
@@ -42,7 +52,7 @@ final class EventDispatchBridge implements WorkerEventHandler
     public function onJobProcessed(JobEnvelope $envelope, float $durationMs): void
     {
         $this->dispatcher->dispatch(new JobProcessed(
-            jobId: (string) $envelope->id,
+            jobId: $envelope->id->value,
             jobClass: $envelope->job::class,
             durationMs: $durationMs,
         ));
@@ -52,7 +62,7 @@ final class EventDispatchBridge implements WorkerEventHandler
     public function onJobFailed(JobEnvelope $envelope, \Throwable $exception): void
     {
         $this->dispatcher->dispatch(new JobFailed(
-            jobId: (string) $envelope->id,
+            jobId: $envelope->id->value,
             jobClass: $envelope->job::class,
             errorMessage: $exception->getMessage(),
             attempt: $envelope->attempts,
@@ -63,7 +73,7 @@ final class EventDispatchBridge implements WorkerEventHandler
     public function onJobDispatched(JobEnvelope $envelope): void
     {
         $this->dispatcher->dispatch(new JobDispatched(
-            jobId: (string) $envelope->id,
+            jobId: $envelope->id->value,
             jobClass: $envelope->job::class,
             queueName: $envelope->queueName ?? 'default',
         ));
@@ -73,7 +83,7 @@ final class EventDispatchBridge implements WorkerEventHandler
     public function onJobRetried(JobEnvelope $envelope, int $delaySeconds): void
     {
         $this->dispatcher->dispatch(new JobRetried(
-            jobId: (string) $envelope->id,
+            jobId: $envelope->id->value,
             attempt: $envelope->attempts,
             delaySeconds: $delaySeconds,
         ));

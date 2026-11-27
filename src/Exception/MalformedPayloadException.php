@@ -4,15 +4,50 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Exception;
 
-use KaririCode\Contract\Exception\Protocol;
+use KaririCode\Exception\ProtocolException;
 
 /**
- * A stored payload could not be decoded or failed its integrity check.
+ * Stored data cannot be read back: a payload that does not decode to an
+ * allowed job, a signature that does not match, batch counts that do not
+ * add up. Retrying reads the same bytes, so drivers quarantine such a
+ * payload instead of delivering it again.
  *
- * Family: Protocol (Spec V4.3.3 §8.4). Built by SerializationException::decodeFailed(), SerializationException::signatureMismatch().
+ * ARFA 1.3: P5. Spec V4.3.3: final, a kariricode/contract Protocol
+ * failure, built by named constructors. What the decoder reported is
+ * chained, never repeated: it may hold payload bytes (E-047).
  *
- * References: ADR-012 (Contract Exception Families and Service Provider), ADR-014 (Inspection and Batch Progress in the Driver).
+ * Preconditions: none.
  *
- * @since 4.0.0
+ * Thread-safety: an exception belongs to the call that threw it.
+ *
+ * Side effects: none.
+ *
+ * Example:
+ *
+ *     $serializer->deserialize('{"id":');   // MalformedPayloadException 4041
+ *
+ * References: KaririCode Spec V4.3.3 §8.4, E-047; ADR-009; ADR-010;
+ * ADR-012; ADR-014.
+ *
+ * @see https://github.com/KaririCode-PHP/exception/blob/main/CODE-BLOCKS.md
  */
-final class MalformedPayloadException extends SerializationException implements Protocol {}
+final class MalformedPayloadException extends ProtocolException
+{
+    public static function inconsistentBatch(string $batchId): self
+    {
+        return new self(QuCode::InconsistentBatch, sprintf('Batch %s has progress counts that do not add up.', self::quote($batchId)));
+    }
+
+    /**
+     * @param string $reason what is wrong, in this package's words
+     */
+    public static function decodeFailed(string $reason, ?\Throwable $previous = null): self
+    {
+        return new self(QuCode::DecodeFailed, sprintf('The job payload cannot be decoded: %s.', $reason), $previous);
+    }
+
+    public static function signatureMismatch(): self
+    {
+        return new self(QuCode::SignatureMismatch, 'The payload signature is missing or invalid; the job was not decoded.');
+    }
+}

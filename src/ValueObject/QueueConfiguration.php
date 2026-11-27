@@ -5,18 +5,32 @@ declare(strict_types=1);
 namespace KaririCode\Queue\ValueObject;
 
 use KaririCode\Queue\Enum\JobPriority;
-use KaririCode\Queue\Exception\QueueException;
+use KaririCode\Queue\Exception\InvalidConfigurationException;
 
 /**
  * Immutable configuration for a named queue.
  *
- * References: ADR-011 (Complexity Budgets and Parameter Objects).
+ * Preconditions: the name is not empty; defaultMaxRetries, jobTimeoutSeconds
+ * and workerDrainTimeoutSeconds are 0 or more (a job timeout of 0 disables
+ * it); workerMinSleepMs is above 0 and workerMaxSleepMs not below it;
+ * workerMemoryLimitMb and workerConcurrency are 1 or more;
+ * workerBackoffMultiplier is 1 or more. Anything else throws
+ * InvalidConfigurationException (4001).
+ *
+ * Thread-safety: immutable.
+ *
+ * Side effects: none.
+ *
+ * References: ADR-011 (Complexity Budgets and Parameter Objects); ADR-012
+ * (Exceptions, the QU Code Block 4000–4099 and the Service Provider).
  *
  * Example:
  *
  *     use KaririCode\Queue\ValueObject\QueueConfiguration;
  *
  *     $config = new QueueConfiguration(name: 'billing', defaultMaxRetries: 5, jobTimeoutSeconds: 30.0, workerConcurrency: 8);
+ *
+ * @see https://refactoring.guru/introduce-parameter-object
  *
  * @since 4.0.0
  */
@@ -35,15 +49,15 @@ final readonly class QueueConfiguration
         public float $workerDrainTimeoutSeconds = 30.0,
     ) {
         match (true) {
-            $name === '' => throw QueueException::invalidConfiguration('name', 'must not be empty'),
-            $defaultMaxRetries < 0 => throw QueueException::invalidConfiguration('defaultMaxRetries', 'must be >= 0'),
-            $workerMinSleepMs <= 0.0 => throw QueueException::invalidConfiguration('workerMinSleepMs', 'must be > 0'),
-            $workerMaxSleepMs < $workerMinSleepMs => throw QueueException::invalidConfiguration('workerMaxSleepMs', 'must be >= workerMinSleepMs'),
-            $workerMemoryLimitMb <= 0 => throw QueueException::invalidConfiguration('workerMemoryLimitMb', 'must be > 0'),
-            $jobTimeoutSeconds < 0.0 => throw QueueException::invalidConfiguration('jobTimeoutSeconds', 'must be >= 0 (0 disables the timeout)'),
-            $workerBackoffMultiplier < 1.0 => throw QueueException::invalidConfiguration('workerBackoffMultiplier', 'must be >= 1'),
-            $workerConcurrency < 1 => throw QueueException::invalidConfiguration('workerConcurrency', 'must be >= 1'),
-            $workerDrainTimeoutSeconds < 0.0 => throw QueueException::invalidConfiguration('workerDrainTimeoutSeconds', 'must be >= 0'),
+            $name === '' => throw InvalidConfigurationException::invalidValue('name', 'must not be empty'),
+            $defaultMaxRetries < 0 => throw InvalidConfigurationException::invalidValue('defaultMaxRetries', 'must be >= 0'),
+            $workerMinSleepMs <= 0.0 => throw InvalidConfigurationException::invalidValue('workerMinSleepMs', 'must be > 0'),
+            $workerMaxSleepMs < $workerMinSleepMs => throw InvalidConfigurationException::invalidValue('workerMaxSleepMs', 'must be >= workerMinSleepMs'),
+            $workerMemoryLimitMb <= 0 => throw InvalidConfigurationException::invalidValue('workerMemoryLimitMb', 'must be > 0'),
+            $jobTimeoutSeconds < 0.0 => throw InvalidConfigurationException::invalidValue('jobTimeoutSeconds', 'must be >= 0 (0 disables the timeout)'),
+            $workerBackoffMultiplier < 1.0 => throw InvalidConfigurationException::invalidValue('workerBackoffMultiplier', 'must be >= 1'),
+            $workerConcurrency < 1 => throw InvalidConfigurationException::invalidValue('workerConcurrency', 'must be >= 1'),
+            $workerDrainTimeoutSeconds < 0.0 => throw InvalidConfigurationException::invalidValue('workerDrainTimeoutSeconds', 'must be >= 0'),
             default => null,
         };
     }

@@ -30,6 +30,8 @@ namespace KaririCode\Queue\Contract;
  *
  *     $worker->stop(); // the job in progress finishes, then run() returns
  *
+ * @see https://www.php.net/manual/en/function.pcntl-signal.php
+ *
  * @since 4.0.0
  */
 interface Stoppable

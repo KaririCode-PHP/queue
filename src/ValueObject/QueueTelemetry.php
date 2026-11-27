@@ -19,7 +19,16 @@ use KaririCode\Queue\Contract\WorkerEventHandler;
  * The propagator carries the dispatching context to where each job runs, and
  * the storage is cleared by workers after every job (ADR-016).
  *
- * References: ADR-011 (Complexity Budgets and Parameter Objects), ADR-016 (Context Propagation Through the Envelope).
+ * Preconditions: every part is optional; the events and the propagator are
+ * called fail-open.
+ *
+ * Thread-safety: immutable; the collaborators it holds are shared by the
+ * queue and its workers.
+ *
+ * Side effects: none of its own.
+ *
+ * References: ADR-011 (Complexity Budgets and Parameter Objects), ADR-016
+ * (Context Propagation Through the Envelope).
  *
  * Example:
  *
@@ -27,6 +36,8 @@ use KaririCode\Queue\Contract\WorkerEventHandler;
  *     use KaririCode\Queue\ValueObject\QueueTelemetry;
  *
  *     $telemetry = new QueueTelemetry(metrics: new InMemoryMetricsCollector());
+ *
+ * @see https://opentelemetry.io/docs/specs/otel/context/
  *
  * @since 4.0.0
  */

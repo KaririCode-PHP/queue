@@ -10,14 +10,15 @@ use KaririCode\AsyncPrimitives\Process\SignalHandler;
  * Coordinates graceful worker shutdown via POSIX signals.
  *
  * Delegates to AsyncPrimitives' SignalHandler for actual signal
- * registration, adding queue-specific lifecycle hooks.
- * Degrades silently when ext-pcntl is unavailable.
+ * registration, adding queue-specific lifecycle hooks. Without ext-pcntl
+ * and without a handler given, register() does nothing.
  *
  * Bridge: Queue → AsyncPrimitives (required dependency).
  *
- * Preconditions: call register() once per process, before the workers run
- * (it needs ext-pcntl); callbacks added with onShutdown() run when SIGTERM,
- * SIGINT or SIGQUIT arrives.
+ * Preconditions: call register() once per process, before the workers run;
+ * callbacks added with onShutdown() run when SIGTERM, SIGINT or SIGQUIT
+ * arrives. A SignalHandler given without ext-pcntl makes register() throw
+ * its ProcessSignalException instead of failing silently.
  *
  * Thread-safety: signal handlers are process-wide: one instance per process.
  *
@@ -35,6 +36,8 @@ use KaririCode\AsyncPrimitives\Process\SignalHandler;
  *     $shutdown->onShutdown(static fn () => $worker->stop()); // SIGTERM, SIGINT or SIGQUIT
  *     $shutdown->register();
  *     $worker->run();
+ *
+ * @see https://www.php.net/manual/en/function.pcntl-signal.php
  *
  * @since 4.0.0
  */
@@ -55,8 +58,8 @@ final class GracefulShutdown
     /**
      * Register SIGTERM, SIGINT, and SIGQUIT listeners.
      *
-     * If ext-pcntl is unavailable, this is a no-op — workers
-     * will stop only via explicit stop() or memory limit.
+     * Without ext-pcntl and without a handler given, this is a no-op —
+     * workers then stop only through stop() or their memory limit.
      */
     public function register(): void
     {
@@ -72,16 +75,13 @@ final class GracefulShutdown
             }
         };
 
-        try {
-            $this->signalHandler
-                ->on(SIGTERM, $handler)
-                ->on(SIGINT, $handler)
-                ->on(SIGQUIT, $handler);
-        } catch (\Throwable) {
-            // ext-pcntl unavailable — degrade silently
-        }
+        $this->signalHandler
+            ->on(\SIGTERM, $handler)
+            ->on(\SIGINT, $handler)
+            ->on(\SIGQUIT, $handler);
     }
 
+    /** @param callable(): void $callback */
     public function onShutdown(callable $callback): void
     {
         $this->shutdownCallbacks[] = $callback;

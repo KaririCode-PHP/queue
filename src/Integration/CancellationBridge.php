@@ -12,7 +12,17 @@ use KaririCode\Queue\Contract\Stoppable;
  *
  * Works with every worker type through the Stoppable contract —
  * QueueWorker, FiberQueueWorker and EventLoopWorker — so several
- * subsystems can share one CancellationSource for coordinated shutdown:
+ * subsystems can share one CancellationSource for coordinated shutdown.
+ *
+ * Preconditions: bind() stops the worker at once when the token is already
+ * cancelled, and on cancellation otherwise; a worker stops after its current
+ * job.
+ *
+ * Thread-safety: the token's listeners run on the loop that cancels it; bind
+ * workers of that process only.
+ *
+ * Side effects: subscribes a listener to the token, or calls stop() on the
+ * worker.
  *
  * Example:
  *
@@ -28,6 +38,8 @@ use KaririCode\Queue\Contract\Stoppable;
  *
  * References: ADR-003 (Optional Ecosystem Bridges via suggest); ADR-006
  * (Worker Resilience to Driver Faults).
+ *
+ * @see https://github.com/KaririCode-PHP/eventloop
  *
  * @since 4.0.0
  */

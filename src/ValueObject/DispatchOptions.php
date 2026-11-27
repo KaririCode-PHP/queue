@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace KaririCode\Queue\ValueObject;
 
 use KaririCode\Queue\Enum\JobPriority;
-use KaririCode\Queue\Exception\JobException;
+use KaririCode\Queue\Exception\InvalidInputException;
 
 /**
  * Per-dispatch choices: target queue, priority, delay and retry budget.
@@ -14,7 +14,16 @@ use KaririCode\Queue\Exception\JobException;
  * priority, default retry budget). The Parameter Object of
  * JobQueue::dispatch() (Spec V4.3.3 §5.1, §13).
  *
- * References: ADR-011 (Complexity Budgets and Parameter Objects).
+ * Preconditions: a queue name, when given, is not empty; delaySeconds and
+ * maxRetries are 0 or more; anything else throws InvalidInputException
+ * (4025).
+ *
+ * Thread-safety: immutable.
+ *
+ * Side effects: none.
+ *
+ * References: ADR-011 (Complexity Budgets and Parameter Objects); ADR-012
+ * (Exceptions, the QU Code Block 4000–4099 and the Service Provider).
  *
  * Example:
  *
@@ -22,6 +31,8 @@ use KaririCode\Queue\Exception\JobException;
  *     use KaririCode\Queue\ValueObject\DispatchOptions;
  *
  *     $queue->dispatch(new SendInvoice(42), new DispatchOptions(queue: 'billing', priority: JobPriority::High, delaySeconds: 60));
+ *
+ * @see https://refactoring.guru/introduce-parameter-object
  *
  * @since 4.0.0
  */
@@ -34,9 +45,9 @@ final readonly class DispatchOptions
         public ?int $maxRetries = null,
     ) {
         match (true) {
-            $queue === '' => throw JobException::invalidOption('queue', 'must not be empty'),
-            $delaySeconds < 0 => throw JobException::invalidOption('delaySeconds', 'must be >= 0'),
-            $maxRetries !== null && $maxRetries < 0 => throw JobException::invalidOption('maxRetries', 'must be >= 0'),
+            $queue === '' => throw InvalidInputException::invalidDispatchOption('queue', 'must not be empty'),
+            $delaySeconds < 0 => throw InvalidInputException::invalidDispatchOption('delaySeconds', 'must be >= 0'),
+            $maxRetries !== null && $maxRetries < 0 => throw InvalidInputException::invalidDispatchOption('maxRetries', 'must be >= 0'),
             default => null,
         };
     }

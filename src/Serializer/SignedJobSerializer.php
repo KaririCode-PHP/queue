@@ -6,7 +6,8 @@ namespace KaririCode\Queue\Serializer;
 
 use KaririCode\Queue\Contract\JobSerializer;
 use KaririCode\Queue\Core\JobEnvelope;
-use KaririCode\Queue\Exception\SerializationException;
+use KaririCode\Queue\Exception\MalformedPayloadException;
+use KaririCode\Queue\Exception\SerializerMisuseException;
 
 /**
  * HMAC-SHA256 integrity layer around any JobSerializer.
@@ -20,6 +21,15 @@ use KaririCode\Queue\Exception\SerializationException;
  * Integrity only — payloads remain readable in the backend. The key must
  * be at least 32 bytes and shared by every producer and worker.
  *
+ * Preconditions: the key has 32 bytes or more (SerializerMisuseException
+ * 4043 otherwise); a payload without a valid signature throws
+ * MalformedPayloadException (4042) before the inner serializer runs.
+ *
+ * Thread-safety: immutable; producers and workers share the key, not the
+ * instance.
+ *
+ * Side effects: none beyond the inner serializer's.
+ *
  * Example:
  *
  *     use KaririCode\Queue\Serializer\JsonJobSerializer;
@@ -28,7 +38,10 @@ use KaririCode\Queue\Exception\SerializationException;
  *     // A long random key (short keys are rejected, 4043); tampered payloads fail before decoding
  *     $serializer = new SignedJobSerializer(new JsonJobSerializer([SendInvoice::class]), $_ENV['QUEUE_KEY']);
  *
- * References: ADR-010 (Payload Integrity for Serialized Jobs).
+ * References: ADR-010 (Payload Integrity for Serialized Jobs); ADR-012
+ * (Exceptions, the QU Code Block 4000–4099 and the Service Provider).
+ *
+ * @see https://www.rfc-editor.org/rfc/rfc2104
  *
  * @since 4.0.0
  */
@@ -44,7 +57,7 @@ final readonly class SignedJobSerializer implements JobSerializer
         private string $key,
     ) {
         if (\strlen($key) < self::MIN_KEY_BYTES) {
-            throw SerializationException::weakSigningKey(\strlen($key), self::MIN_KEY_BYTES);
+            throw SerializerMisuseException::weakSigningKey(\strlen($key), self::MIN_KEY_BYTES);
         }
     }
 
@@ -60,14 +73,14 @@ final readonly class SignedJobSerializer implements JobSerializer
     public function deserialize(string $payload): JobEnvelope
     {
         if (\strlen($payload) <= self::SIGNATURE_LENGTH || $payload[self::SIGNATURE_LENGTH] !== '.') {
-            throw SerializationException::signatureMismatch();
+            throw MalformedPayloadException::signatureMismatch();
         }
 
         $signature = substr($payload, 0, self::SIGNATURE_LENGTH);
         $body = substr($payload, self::SIGNATURE_LENGTH + 1);
 
         if (!hash_equals(hash_hmac(self::ALGORITHM, $body, $this->key), $signature)) {
-            throw SerializationException::signatureMismatch();
+            throw MalformedPayloadException::signatureMismatch();
         }
 
         return $this->inner->deserialize($body);

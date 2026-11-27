@@ -45,24 +45,20 @@ namespace KaririCode\Queue\Worker;
  *         }
  *     }
  *
+ * @see https://www.php.net/manual/en/class.fiber.php
+ *
  * @since 4.0.0
  */
 final class JobFibers
 {
     private const string COOPERATION = self::class . '::cooperate';
 
-    /**
-     * @phpstan-var \WeakMap<\Fiber<mixed, mixed, mixed, mixed>, true>
-     * @psalm-var \WeakMap<\Fiber, true>
-     */
+    /** @var \WeakMap<\Fiber<mixed, mixed, mixed, mixed>, true> */
     private \WeakMap $owned;
 
     public function __construct()
     {
-        /**
-         * @phpstan-var \WeakMap<\Fiber<mixed, mixed, mixed, mixed>, true> $owned
-         * @psalm-var \WeakMap<\Fiber, true> $owned
-         */
+        /** @var \WeakMap<\Fiber<mixed, mixed, mixed, mixed>, true> $owned */
         $owned = new \WeakMap();
         $this->owned = $owned;
     }
@@ -79,7 +75,7 @@ final class JobFibers
     /**
      * @internal FiberQueueWorker registers each job fiber it starts
      *
-     * @phpstan-param \Fiber<mixed, mixed, mixed, mixed> $fiber
+     * @param \Fiber<mixed, mixed, mixed, mixed> $fiber
      */
     public function adopt(\Fiber $fiber): void
     {

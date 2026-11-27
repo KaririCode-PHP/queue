@@ -37,7 +37,8 @@ use Psr\Clock\ClockInterface;
  * Side effects: remembers the keys of jobs that succeeded, in memory until
  * their TTL passes, and counts skipped duplicates in its metrics.
  *
- * References: ADR-013 (The Driver Owns the Clock).
+ * References: ADR-004 (Middleware Pipeline over Stamp and Trait Patterns);
+ * ADR-013 (The Driver Owns the Clock).
  *
  * Example:
  *
@@ -45,6 +46,8 @@ use Psr\Clock\ClockInterface;
  *
  *     // A job that already succeeded is skipped when it is delivered again within the hour
  *     $queue->addMiddleware(new DeduplicationMiddleware(ttlSeconds: 3600.0));
+ *
+ * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/IdempotentReceiver.html
  *
  * @since 4.0.0
  */
@@ -65,8 +68,9 @@ final class DeduplicationMiddleware implements JobMiddleware
     #[\Override]
     public function process(JobEnvelope $envelope, callable $next): void
     {
+        /** @var mixed $stamp a stamp holds any value the dispatcher set */
         $stamp = $envelope->stamp('dedup_key');
-        $key = \is_string($stamp) && $stamp !== '' ? $stamp : (string) $envelope->id;
+        $key = \is_string($stamp) && $stamp !== '' ? $stamp : $envelope->id->value;
         $this->prune($this->seconds());
 
         if (isset($this->inFlight[$key]) || isset($this->completed[$key])) {

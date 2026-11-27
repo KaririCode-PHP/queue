@@ -4,16 +4,39 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Exception;
 
-use KaririCode\Contract\Exception\Configuration;
+use KaririCode\Exception\ConfigurationException;
 
 /**
- * The serializer cannot work as set up: a job it cannot encode, a signing
- * key that is too short.
+ * A serializer cannot do its work with what it was given: a job that does
+ * not encode (a closure or a resource in its properties), or a signing key
+ * too short to be safe.
  *
- * Family: Configuration (Spec V4.3.3 §8.4). Built by SerializationException::encodeFailed(), SerializationException::weakSigningKey().
+ * ARFA 1.3: P5. Spec V4.3.3: final, a kariricode/contract Configuration
+ * failure, built by named constructors.
  *
- * References: ADR-012 (Contract Exception Families and Service Provider).
+ * Preconditions: none.
  *
- * @since 4.0.0
+ * Thread-safety: an exception belongs to the call that threw it.
+ *
+ * Side effects: none.
+ *
+ * Example:
+ *
+ *     new SignedJobSerializer(new JsonJobSerializer(), 'short');   // SerializerMisuseException 4043
+ *
+ * References: KaririCode Spec V4.3.3 §8.4, E-047; ADR-010; ADR-012.
+ *
+ * @see https://github.com/KaririCode-PHP/exception/blob/main/CODE-BLOCKS.md
  */
-final class SerializerMisuseException extends SerializationException implements Configuration {}
+final class SerializerMisuseException extends ConfigurationException
+{
+    public static function encodeFailed(string $jobId, \Throwable $previous): self
+    {
+        return new self(QuCode::EncodeFailed, sprintf('Job %s cannot be encoded; the cause is chained.', self::quote($jobId)), $previous);
+    }
+
+    public static function weakSigningKey(int $length, int $minimum): self
+    {
+        return new self(QuCode::WeakSigningKey, sprintf('The signing key has %d bytes; at least %d are required.', $length, $minimum));
+    }
+}

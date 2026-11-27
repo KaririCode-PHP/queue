@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Core;
 
-use KaririCode\Queue\Exception\DriverException;
+use KaririCode\Queue\Exception\MalformedPayloadException;
 
 /**
  * How far a dispatched batch has come: how many of its jobs completed, were
@@ -15,6 +15,15 @@ use KaririCode\Queue\Exception\DriverException;
  * covers waiting, delayed and in-flight jobs, including those waiting for a
  * retry; a job retried out of the dead-letter list is pending again.
  *
+ * Preconditions: no count is negative and completed, failed and cancelled
+ * together never exceed total; a driver that reports otherwise has lost
+ * track of the batch, and the constructor throws MalformedPayloadException
+ * (4016).
+ *
+ * Thread-safety: immutable.
+ *
+ * Side effects: none.
+ *
  * Example:
  *
  *     $batch = $queue->dispatchBatch($jobs);
@@ -24,6 +33,8 @@ use KaririCode\Queue\Exception\DriverException;
  *     }
  *
  * References: ADR-014 (Inspection and Batch Progress in the Driver).
+ *
+ * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/Aggregator.html
  *
  * @since 4.0.0
  */
@@ -42,7 +53,7 @@ final readonly class BatchProgress
     ) {
         $settled = $completed + $failed + $cancelled;
         if (min($total, $completed, $failed, $cancelled) < 0 || $settled > $total) {
-            throw DriverException::inconsistentBatch($id);
+            throw MalformedPayloadException::inconsistentBatch($id);
         }
         $this->pending = $total - $settled;
         $this->finished = $this->pending === 0;

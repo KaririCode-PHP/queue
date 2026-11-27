@@ -19,9 +19,19 @@ use KaririCode\Queue\Enum\JobStatus;
  * mutated. This design prevents race conditions in concurrent
  * worker scenarios and enables safe middleware chaining.
  *
- * References: ADR-004 (Middleware Pipeline over Stamp/Trait Patterns);
+ * Preconditions: attempts counts the runs so far, the current one included
+ * once JobQueue starts it; maxRetries counts the runs allowed after the
+ * first; stamps hold what middleware reads (a 'timeout' in seconds, a
+ * 'dedup_key'), and context holds the string headers of ADR-016.
+ *
+ * Thread-safety: immutable; withX() returns a new envelope.
+ *
+ * Side effects: none.
+ *
+ * References: ADR-004 (Middleware Pipeline over Stamp and Trait Patterns);
  * ADR-006 (Worker Resilience to Driver Faults); ADR-011 (Complexity Budgets
- * and Parameter Objects), ADR-016 (Context Propagation Through the Envelope).
+ * and Parameter Objects), ADR-016 (Context Propagation Through the
+ * Envelope).
  *
  * Example:
  *
@@ -31,6 +41,8 @@ use KaririCode\Queue\Enum\JobStatus;
  *     $now = $clock->now();
  *     $envelope = new JobEnvelope(job: new SendInvoice(42), id: JobIdentifier::at($now), createdAt: $now, maxRetries: 5);
  *     $next = $envelope->withAttemptIncremented(); // a new envelope; $envelope is unchanged
+ *
+ * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/EnvelopeWrapper.html
  *
  * @since 4.0.0
  */
@@ -222,6 +234,7 @@ final readonly class JobEnvelope
             failedAt: $this->failedAt,
             failReason: $this->failReason,
             stamps: [...$this->stamps, $key => $value],
+            context: $this->context,
         );
     }
 

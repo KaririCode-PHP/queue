@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Core;
 
-use KaririCode\Queue\Exception\JobException;
+use KaririCode\Queue\Exception\InvalidInputException;
 use Random\Randomizer;
 
 /**
@@ -17,13 +17,23 @@ use Random\Randomizer;
  *
  * Any RFC 9562 UUID is accepted when an ID is given (versions 1–8, variant
  * 10xx) and stored in lowercase; anything else raises
- * JobException::invalidIdentifier() (4024).
+ * InvalidInputException::invalidIdentifier() (4024).
  *
  * at() fills everything after the millisecond at random, so IDs from one
  * millisecond sort arbitrarily; JobQueue issues its IDs through a
  * JobIdentifierSequence instead, which keeps dispatch order.
  *
- * References: ADR-013 (The Driver Owns the Clock), ADR-015 (Monotonic Identifiers).
+ * Preconditions: the constructor accepts any RFC 9562 UUID, in either case,
+ * and keeps it in lowercase in $value; anything else throws
+ * InvalidInputException (4024).
+ *
+ * Thread-safety: immutable.
+ *
+ * Side effects: at() reads the randomizer it is given; nothing else.
+ *
+ * References: ADR-012 (Exceptions, the QU Code Block 4000–4099 and the
+ * Service Provider); ADR-013 (The Driver Owns the Clock); ADR-015 (Monotonic
+ * Identifiers).
  *
  * Example:
  *
@@ -32,9 +42,11 @@ use Random\Randomizer;
  *     $id = JobIdentifier::at($clock->now());                            // a new UUIDv7
  *     $known = new JobIdentifier('01920f3e-5a4b-7c3d-9e8f-0a1b2c3d4e5f'); // validates an existing one
  *
+ * @see https://www.rfc-editor.org/rfc/rfc9562
+ *
  * @since 4.0.0
  */
-final readonly class JobIdentifier implements \Stringable
+final readonly class JobIdentifier
 {
     private const string PATTERN = '/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/';
 
@@ -46,16 +58,10 @@ final readonly class JobIdentifier implements \Stringable
         $normalized = strtolower($value);
 
         if (preg_match(self::PATTERN, $normalized) !== 1) {
-            throw JobException::invalidIdentifier($value);
+            throw InvalidInputException::invalidIdentifier($value);
         }
 
         $this->value = $normalized;
-    }
-
-    #[\Override]
-    public function __toString(): string
-    {
-        return $this->value;
     }
 
     public function equals(self $other): bool

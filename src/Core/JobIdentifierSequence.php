@@ -21,11 +21,13 @@ use Random\Randomizer;
  * would then fail validation instead of breaking the order silently.
  *
  * Preconditions: instants from 1970 on; an earlier one yields an invalid
- * identifier (UnprocessableJobException, 4024).
+ * identifier (InvalidInputException, 4024).
  *
  * Thread-safety: one sequence per producer. next() never suspends, so fibers
  * may share it; separate processes or JobQueue instances each keep their own
  * order, and their IDs within one millisecond interleave arbitrarily.
+ *
+ * Side effects: next() advances the sequence and draws from its randomizer.
  *
  * Example:
  *
@@ -34,6 +36,8 @@ use Random\Randomizer;
  *     $second = $ids->next($clock->now()); // sorts after $first
  *
  * References: ADR-015 (Monotonic Identifiers); RFC 9562, §6.2.
+ *
+ * @see https://www.rfc-editor.org/rfc/rfc9562#section-6.2
  *
  * @since 4.0.0
  */

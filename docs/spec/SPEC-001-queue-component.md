@@ -1,269 +1,514 @@
-# SPEC-001 — KaririCode\Queue V4.0
+# SPEC-001 — Queue Component
 
-| Field | Value |
-|---|---|
-| Version | 4.0.0 |
-| Date | 2026-09-30 |
-| ARFA | 1.3, conformance level 1 (`composer.json` → `extra.arfa`) |
-| Spec | V4.3.3; ASVS 5.0 level 1 (`extra.asvs`) |
-| Error range | 4000–4099 |
+**Version:** 4.0.0
+**Date:** 2026-11-27
+**Status:** Normative
+**Implements:** ARFA 1.3 P1 (Immutable State), P2 (Reactive Flow), P3
+(Adaptive Context), P4 (Protocol Agnosticism), P5 (Observability); ADR-001
+to ADR-017
 
-## 1. Purpose
+This specification replaces the 2026-09-30 draft. The key words MUST, MUST
+NOT, SHOULD and MAY are used as in RFC 2119.
 
-Job queue with at-least-once delivery on Redis, a middleware pipeline, and
-blocking, fiber and event-loop workers behind one `JobQueue`.
+## 1. Scope
 
-## 2. ARFA 1.3 Compliance
+kariricode/queue moves jobs from the code that dispatches them to workers
+that run them later: a `JobQueue` dispatches and processes, drivers keep the
+jobs (in memory, in Redis, or nowhere), a middleware pipeline wraps each
+run, and three workers poll: one job at a time, several in fibers, or on an
+event loop. Delivery on Redis is at least once. Failed jobs are retried with
+a backoff, and jobs that cannot succeed go to a dead-letter queue.
 
-| Principle | Implementation |
-|-----------|----------------|
-| P1 Immutable State | `JobEnvelope` is `readonly`; `withX()` returns new instances |
-| P2 Reactive Flow | Middleware pipeline (Chain of Responsibility); PromiseDispatcher bridge |
-| P3 Adaptive Context | Adaptive polling: exponential backoff on empty queue; EventLoopWorker adaptive timer |
-| P4 Protocol Agnostic | `DriverCapability` detection; driver-independent contracts |
-| P5 Observability | JobQueue metrics via AsyncPrimitives `MetricsCollector`; lifecycle callbacks + PSR-14 `EventDispatchBridge`; `LoopMetricsBridge` (EventLoop); dispatch context carried on the envelope and restored per job, `ContextStorage` cleared after each job (ADR-016) |
+The package holds no static state. Time comes from the driver's PSR-20
+clock, durations from `hrtime()`, randomness from `Random\Randomizer`.
 
-## 3. Architecture
+## 2. Types
 
-### 3.1 Dependency Graph
-
-```
-kariricode/async-primitives  (require)  BackoffStrategy, MetricsCollector, SignalHandler, TimeoutExecutor
-kariricode/eventloop     (suggest)  EventLoopWorker, CancellationBridge
-kariricode/async         (suggest)  PromiseDispatcher
-kariricode/contract      (require)  exception families, DI provider, Resilience\RateLimiter port
-psr/event-dispatcher     (suggest)  EventDispatchBridge
-```
-
-### 3.2 Bridge Matrix
-
-| Bridge | Direction | Contracts |
+| Namespace | Type | Role |
 |---|---|---|
-| `EventLoopWorker` | Queue → EventLoop | `Contract\EventLoop` |
-| `CancellationBridge` | Queue → EventLoop | `CancellationToken`, `Queue\Contract\Stoppable` |
-| `PromiseDispatcher` | Queue → Async | `Core\Deferred`, `Contract\Promise` |
-| `RateLimitedDriver` | Queue → kariricode/contract | `Resilience\RateLimiter` |
-| `EventDispatchBridge` | Queue → PSR-14 | `EventDispatcherInterface` |
+| `Contract` | `Job` | Marker of a job: a readonly object with the job's data (§3.1) |
+| `Contract` | `JobHandler` | `handle(Job, JobEnvelope)`: runs one job class (§3.1) |
+| `Contract` | `JobMiddleware` | `process(JobEnvelope, callable $next)` (§6) |
+| `Contract` | `JobSerializer` | `serialize()`, `deserialize()` (§8) |
+| `Contract` | `QueueDriver` | Push, pop, settle, count; extends `QueueInspector`; `$name`, `$clock` (§7) |
+| `Contract` | `QueueInspector` | `peek()`, `find()`, `remove()`, `move()`, `failed()`, `retryFailed()`, `status()`, `batch()` (§7.4) |
+| `Contract` | `Stoppable` | `stop()`, `isRunning()` |
+| `Contract` | `ObservableWorker` | `Stoppable` plus `$workerId`, `$processedCount`, `$failedCount` |
+| `Contract` | `Worker` | `ObservableWorker` plus a blocking `run(int $maxJobs = 0)` (§9) |
+| `Contract` | `WorkerEventHandler` | Lifecycle callbacks (§12.2) |
+| `Contract` | `ContextPropagator` | `capture()` and `restore()` of context headers (§10) |
+| `Core` | `JobQueue` | Dispatch, processing, retries, dead letters (§4, §5) |
+| `Core` | `JobEnvelope` | A job with its identity, schedule and history (§3.2) |
+| `Core` | `JobIdentifier` | An RFC 9562 UUIDv7 (§3.3) |
+| `Core` | `JobIdentifierSequence` | Monotonic UUIDv7 issuance, one per `JobQueue` (§3.3) |
+| `Core` | `JobResult` | Outcome of one run: success, duration, error |
+| `Core` | `DispatchedBatch` | Batch id, queue and envelopes of `dispatchBatch()` |
+| `Core` | `BatchProgress` | Total, completed, failed, cancelled, pending, finished (§7.4) |
+| `Core` | `QueueStatus` | Pending, processing, failed and total at an instant |
+| `Driver` | `MemoryDriver` | Jobs in process memory (§7.2) |
+| `Driver` | `NullDriver` | Accepts and counts pushes, keeps nothing (§7.2) |
+| `Driver` | `RedisDriver` | Lease-based at-least-once delivery on ext-redis (§7.3) |
+| `Driver` | `RedisDriverOptions` | Key prefix, lease, batch lifetime |
+| `Enum` | `DriverCapability` | `Priority`, `DelayedDispatch`, `AtomicBatch`, `BlockingPop`, `DeadLetterQueue`, `Acknowledgment` |
+| `Enum` | `JobPriority` | `Low` (10), `Normal` (50), `High` (80), `Critical` (100) |
+| `Enum` | `JobStatus` | `Pending`, `Processing`, `Completed`, `Failed`, `Retrying`, `DeadLetter` |
+| `Event` | `JobDispatched`, `JobProcessed`, `JobFailed`, `JobRetried`, `WorkerStarted` | PSR-14 events (§12.3) |
+| `Exception` | `QuCode` | The codes of block 4000–4099, prefix QU (§14) |
+| `Exception` | seven final exceptions | §14 |
+| `Integration` | `EventLoopWorker` | Polling on event-loop timers (§9.4) |
+| `Integration` | `CancellationBridge` | Stops a `Stoppable` when a token is cancelled (§11) |
+| `Integration` | `PromiseDispatcher` | Dispatch that returns a promise (§11) |
+| `Integration` | `RateLimitedDriver` | A driver that asks a rate limiter before each pop (§7.5) |
+| `Integration` | `EventDispatchBridge` | `WorkerEventHandler` to PSR-14 (§12.3) |
+| `Middleware` | `TimeoutMiddleware`, `RetryMiddleware`, `DeduplicationMiddleware`, `LoggingMiddleware` | §6 |
+| `Provider` | `QueueServiceProvider` | Container bindings and static factories (§13) |
+| `Serializer` | `JsonJobSerializer`, `PhpJobSerializer`, `SignedJobSerializer`, `UnserializeGuard` | §8 |
+| `ValueObject` | `DispatchOptions` | Queue, priority, delay, retries of one dispatch (§4) |
+| `ValueObject` | `QueueConfiguration` | Queue defaults and worker settings (§9.1) |
+| `ValueObject` | `QueueTelemetry` | Metrics, lifecycle handler, context propagator and storage |
+| `Worker` | `QueueWorker`, `FiberQueueWorker` | §9.2, §9.3 |
+| `Worker` | `JobFibers` | The fibers a `FiberQueueWorker` owns; `cooperate()` (§9.3) |
+| `Worker` | `WorkerPool`, `GracefulShutdown` | §9.5 |
+| `Worker` | `MemoryGuard` | The memory check the blocking workers share |
 
-### 3.3 Directory Structure
+## 3. Jobs and envelopes
 
-```
-src/
-├── Contract/     ContextPropagator, Job, JobHandler, JobMiddleware, JobSerializer, ObservableWorker, QueueDriver, QueueInspector, Stoppable, Worker, WorkerEventHandler
-├── Core/         BatchProgress, DispatchedBatch, JobEnvelope, JobIdentifier, JobIdentifierSequence, JobQueue, JobResult, QueueStatus
-├── Driver/       MemoryDriver, NullDriver, RedisDriver, RedisDriverOptions
-├── Enum/         DriverCapability, JobPriority, JobStatus
-├── Event/        JobDispatched, JobFailed, JobProcessed, JobRetried, WorkerStarted
-├── Exception/    DriverException, DriverFailureException, InvalidConfigurationException, JobException, JobFailedException, MalformedPayloadException, QueueException, SerializationException, SerializerMisuseException, ShutdownTimeoutException, UnprocessableJobException, UnsupportedCapabilityException, WorkerException, WorkerMisuseException
-├── Integration/  CancellationBridge, EventDispatchBridge, EventLoopWorker, PromiseDispatcher, RateLimitedDriver
-├── Middleware/   DeduplicationMiddleware, LoggingMiddleware, RetryMiddleware, TimeoutMiddleware
-├── Provider/     QueueServiceProvider
-├── Serializer/   JsonJobSerializer, PhpJobSerializer, SignedJobSerializer, UnserializeGuard
-├── ValueObject/  DispatchOptions, QueueConfiguration, QueueTelemetry
-├── Worker/       FiberQueueWorker, GracefulShutdown, JobFibers, MemoryGuard, QueueWorker, WorkerPool
-tests/
-├── Unit/          Core, Driver, Middleware, Serializer, Worker, Integration
-├── Integration/   EventLoop, Async, PSR-14 and live Redis
-└── Conformance/   Spec V4.0 structural checks
-```
+### 3.1 Jobs and handlers
 
-### 3.4 Error Codes
+A job is an object implementing `Job` that carries its data; its handler,
+registered with `JobQueue::registerHandler(class-string, JobHandler)`, runs
+it. A handler MUST be registered in every process that processes the job.
+A job MUST survive serialization by the configured serializer (§8): no
+closures, resources or connections.
 
-| Code | Factory | Thrown as | Family |
-|---|---|---|---|
-| 4001 | `QueueException::invalidConfiguration()` | `InvalidConfigurationException` | `Configuration` |
-| 4010 | `DriverException::pushFailed()` | `DriverFailureException` | `Runtime` |
-| 4011 | `DriverException::popFailed()` | `DriverFailureException` | `Runtime` |
-| 4012 | `DriverException::acknowledgeFailed()` | `DriverFailureException` | `Runtime` |
-| 4013 | `DriverException::unsupportedCapability()` | `UnsupportedCapabilityException` | `Configuration` |
-| 4014 | `DriverException::operationFailed()` | `DriverFailureException` | `Runtime` |
-| 4015 | `DriverException::scriptFailed()` | `DriverFailureException` | `Runtime` |
-| 4016 | `DriverException::inconsistentBatch()` | `MalformedPayloadException` | `Protocol` |
-| 4020 | `JobException::handlerNotFound()` | `UnprocessableJobException` | `Configuration` |
-| 4021 | `JobException::processingFailed()` | `JobFailedException` | `Runtime` |
-| 4022 | `JobException::maxRetriesExceeded()` | `JobFailedException` | `Runtime` |
-| 4023 | `JobException::permanentFailure()` | `UnprocessableJobException` | `Configuration` |
-| 4024 | `JobException::invalidIdentifier()` | `UnprocessableJobException` | `Configuration` |
-| 4025 | `JobException::invalidOption()` | `UnprocessableJobException` | `Configuration` |
-| 4030 | `WorkerException::alreadyRunning()` | `WorkerMisuseException` | `Configuration` |
-| 4031 | `WorkerException::notRunning()` | `WorkerMisuseException` | `Configuration` |
-| 4032 | `WorkerException::shutdownTimeout()` | `ShutdownTimeoutException` | `Runtime` |
-| 4033 | `WorkerException::foreignSuspension()` | `WorkerMisuseException` | `Configuration` |
-| 4040 | `SerializationException::encodeFailed()` | `SerializerMisuseException` | `Configuration` |
-| 4041 | `SerializationException::decodeFailed()` | `MalformedPayloadException` | `Protocol` |
-| 4042 | `SerializationException::signatureMismatch()` | `MalformedPayloadException` | `Protocol` |
-| 4043 | `SerializationException::weakSigningKey()` | `SerializerMisuseException` | `Configuration` |
+### 3.2 The envelope
 
-Ranges: 4000–4009 lifecycle, 4010–4019 driver, 4020–4029 job,
-4030–4039 worker, 4040–4049 serialization, 4050–4059 reserved (the former
-middleware range; 4050 is no longer raised — ADR-007).
+`JobEnvelope` is readonly; each `with…()` returns a new instance.
 
-## 4. Delivery Semantics
-
-| Aspect | Rule | ADR |
+| Field | Meaning | Default |
 |---|---|---|
-| Delivery (Redis) | At-least-once: lease on pop, reclaim on expiry | 009 |
-| Delivery (Memory) | In-process; lost when the process exits | — |
-| Retries | `maxRetries` = retries after the first run | 008 |
-| Backoff | Delegated to AsyncPrimitives `BackoffStrategy` | 002 |
-| Permanent failure | `JobException::isPermanent()` → dead-letter, no retry | 008 |
-| Crash loop | Redeliveries count as attempts; exhausted budget → dead-letter | 009 |
-| Poison payload | Quarantined in `poison`; pop reports DriverException | 009 |
-| Timeout | Hard (pcntl, outside fibers) interrupts; soft records an overrun | 008 |
-| Rate limiting | Before pop; no attempt spent | 007 |
-| Deduplication | Per process, only successful runs remembered | — |
-| Backend faults | Counted as `queue.driver.*`; never escape `processNext()` | 006 |
-| Payload integrity | Optional HMAC-SHA256, allow-listed classes | 010 |
-| Process model | One blocking worker per process; N processes under a process manager. `WorkerPool` groups the workers of one process (e.g. EventLoopWorkers sharing a loop) | — |
-| Configuration | `QueueConfiguration` defaults (queue, priority, retries, worker settings) apply unless `DispatchOptions` overrides them; invalid values raise 4001 / 4025 | 011 |
-| Fiber scheduling | Cooperative (`JobFibers::cooperate()` on the worker's instance); a foreign suspension fails the job permanently (4033) | 005 |
+| `job`, `id`, `createdAt` | The job, its identifier, its creation instant | required |
+| `priority` | `JobPriority` | `Normal` |
+| `status` | `JobStatus` | `Pending` |
+| `attempts` | Runs started so far | 0 |
+| `maxRetries` | Retries allowed after the first run | 3 |
+| `delaySeconds` | Whole seconds before the job may run | 0 |
+| `queueName`, `batchId` | Where it was dispatched, its batch | null |
+| `processedAt`, `failedAt`, `failReason` | Its history | null |
+| `stamps` | `array<string, mixed>` for middleware (`timeout`, `dedup_key`) | `[]` |
+| `context` | `array<string, string>` headers (§10) | `[]` |
 
-## 5. Job Lifecycle
+`canRetry()` is true for a `Failed` envelope whose `attempts` is at most
+`maxRetries`: a job runs at most `maxRetries + 1` times.
+
+### 3.3 Identifiers (ADR-015)
+
+`JobIdentifier` holds a lowercase RFC 9562 UUID; any other value throws
+`InvalidInputException` 4024. `JobIdentifier::at($time)` makes a version 7
+identifier whose 74 bits after the timestamp are random. `JobQueue` issues
+identifiers through its own `JobIdentifierSequence` (RFC 9562 §6.2,
+Method 1): a 42-bit counter after the timestamp, seeded with 41 random bits
+at each new millisecond and raised by one per identifier, then 32 random
+bits. Identifiers of one `JobQueue` therefore sort in dispatch order, within
+a millisecond and when the clock steps back. Identifiers of different
+producers in the same millisecond interleave arbitrarily.
+
+### 3.4 Lifecycle
 
 ```
-Pending ──pop──► Processing ──ok──► (acknowledged, removed)
+Pending ──pop──► Processing ──success──► acknowledged (removed)
    ▲                 │
-   │                 └─fail─► Failed ─┬─ budget left ──► Retrying ──(delay)──► Pending
-   │                                  └─ exhausted / permanent ──► DeadLetter
-   └──────── lease expired (worker crash, Redis) ────────┘
+   │                 └─failure─► Failed ─┬─ retry left ──► Retrying ──(delay)──► Pending
+   │                                     └─ none left, or permanent ──► DeadLetter
+   └────────── lease expired (RedisDriver, worker crash) ────────────┘
 ```
 
-## 6. Observability
+`retryFailed()` returns a dead letter to `Pending` with its attempts, delay
+and failure cleared.
 
-Metrics emitted through AsyncPrimitives' `MetricsCollector`:
+## 4. Dispatch
 
-| Metric | Type |
-|---|---|
-| `queue.batch_dispatched` | counter |
-| `queue.batch_size` | gauge |
-| `queue.dispatch.duration` | latency |
-| `queue.dispatched` | counter |
-| `queue.driver.ack_error` | counter |
-| `queue.driver.dead_letter_error` | counter |
-| `queue.driver.pop_error` | counter |
-| `queue.driver.push_error` | counter |
-| `queue.events.listener_error` | counter |
-| `queue.evloop_worker.processed` | gauge |
-| `queue.evloop_worker.started` | counter |
-| `queue.evloop_worker.stopped` | counter |
-| `queue.fiber_worker.abandoned` | counter |
-| `queue.fiber_worker.fiber_error` | counter |
-| `queue.fiber_worker.foreign_suspension` | counter |
-| `queue.fiber_worker.jobs_processed` | gauge |
-| `queue.fiber_worker.started` | counter |
-| `queue.fiber_worker.stopped` | counter |
-| `queue.job.completed` | counter |
-| `queue.job.dead_letter` | counter |
-| `queue.job.deduplicated` | counter |
-| `queue.job.duration` | latency |
-| `queue.job.failed` | counter |
-| `queue.job.permanent_failure` | counter |
-| `queue.job.retried` | counter |
-| `queue.job.timeout_overrun` | counter |
-| `queue.rate_limited` | counter |
-| `queue.worker.jobs_processed` | gauge |
-| `queue.worker.started` | counter |
-| `queue.worker.stopped` | counter |
+- `dispatch(Job, ?DispatchOptions)` builds an envelope on the options'
+  queue, priority and retries, falling back to `QueueConfiguration`'s
+  `name`, `defaultPriority` and `defaultMaxRetries`, with the options' delay
+  (0 without options) and the context the propagator captures (§10). It
+  pushes the envelope and returns it.
+- `dispatchBatch(list<Job>, ?DispatchOptions)` gives every envelope one
+  batch id and the same options, pushes them with one `pushBatch()` and
+  returns a `DispatchedBatch`. The push is atomic only where the driver
+  supports `AtomicBatch`.
+- `DispatchOptions` refuses an empty queue name, a negative delay and a
+  negative `maxRetries` (`InvalidInputException` 4025).
+- A failed push throws `DriverFailureException` 4010 with the backend's
+  error chained; a `DriverFailureException` from the driver passes through
+  unwrapped.
+- Each dispatched envelope is announced (`onJobDispatched`) after the push.
 
-Lifecycle callbacks (`WorkerEventHandler`): dispatched, processed, failed,
-retried (from `JobQueue`, every worker type); worker started, stopped,
-queue empty (from `QueueWorker`). Delivery is fail-open.
+## 5. Processing (ADR-006, ADR-008)
 
-## 7. Competitive Analysis
+### 5.1 One job
 
-Verified against each project's documentation on 2026-09-30.
+`processNext(?queue)` pops through `tryPop()` and runs
+`processEnvelope()`; it returns `null` when there was no job. A job runs as
+follows:
 
-- **Laravel Queue** — `RateLimited` job middleware releases throttled jobs
-  back to the queue and the release counts as an attempt; `ShouldBeUnique`
-  takes a lock at dispatch; the Redis queue keeps reserved jobs in a sorted
-  set and re-queues them after `retry_after`; `ShouldBeEncrypted` encrypts
-  payloads; job timeouts need ext-pcntl.
-- **Symfony Messenger** — transport rate limiter since 6.2, which blocks the
-  worker when the limit is hit; `DeduplicateStamp` (7.3) locks at dispatch
-  and releases after success; `UnrecoverableMessageHandlingException`
-  skips retries.
-- **KaririCode\Queue** — rate limiting before pop without spending
-  attempts; lease-based Redis delivery in one atomic script; fiber and
-  event-loop workers. Missing compared with both: broker drivers
-  (AMQP/SQS), dashboards, batch callbacks, cross-process deduplication.
+1. The propagator restores the envelope's context.
+2. The envelope becomes `Processing` with `attempts` raised by one.
+3. The middleware chain runs, the first added outermost, around the handler
+   registered for the job's class. No handler throws
+   `UnprocessableJobException` 4020.
+4. On success the driver acknowledges the job and `processEnvelope()`
+   returns `JobResult::success()`.
+5. On a throwable it returns `JobResult::failure()` and handles the failure
+   (§5.2). `processEnvelope()` never throws.
 
-## 8. Cross-Library Integration
+Workers clear the context storage after each job (§10).
 
-- **AsyncPrimitives (require)** — `BackoffStrategy` for retry delays,
-  `MetricsCollector` for every metric, `SignalHandler` inside
-  `GracefulShutdown`, `TimeoutException` for hard timeouts.
-- **EventLoop (suggest)** — `EventLoopWorker` schedules polls as loop timers;
-  `CancellationBridge` binds any `Stoppable` worker to a token;
-  `LoopMetricsBridge` (EventLoop package) can wrap the loop given to the
-  worker.
-- **Async (suggest)** — `PromiseDispatcher` resolves with the envelope after
-  the push, or rejects with `DriverException`.
-- **Contract (suggest)** — `RateLimitedDriver` calls
-  `Resilience\RateLimiter::attempt()` per pop; `kariricode/rate-limiter` 4.0
-  implements the port.
+### 5.2 Failures, retries and dead letters
 
-## 9. Documentation
+- The failure is recorded with the message of its root cause:
+  `UnprocessableJobException`'s chained cause when there is one.
+- An `UnprocessableJobException` (4020, 4023) is permanent: the job goes to
+  the dead-letter queue at once.
+- Otherwise, if `canRetry()`, the job is pushed back as `Retrying` with a
+  delay of `ceil(BackoffStrategy::calculateDelay($attempts) / 1000)`
+  seconds (`ExponentialBackoff` by default; ADR-002).
+- Otherwise it goes to the dead-letter queue as `DeadLetter`.
+- `RetryMiddleware` decides what is permanent (§6).
 
-| Document | Subject |
-|---|---|
-| ADR-001 | GracefulShutdown composes AsyncPrimitives' SignalHandler |
-| ADR-002 | Retry delays delegated to BackoffStrategy |
-| ADR-003 | Optional ecosystem bridges via `suggest` |
-| ADR-004 | Middleware pipeline |
-| ADR-005 | Fiber-native workers (measured memory) |
-| ADR-006 | Worker resilience to backend faults |
-| ADR-007 | Rate limiting delegated to KaririCode\RateLimiter |
-| ADR-008 | Failure classification and timeout semantics |
-| ADR-009 | At-least-once delivery in RedisDriver |
-| ADR-010 | Payload integrity for serialized jobs |
-| ADR-011 | Complexity budgets and Parameter Objects |
-| ADR-012 | Contract exception families and service provider |
+### 5.3 Backend faults
 
-## 10. Conformance Checklist
+No backend fault escapes `processNext()`:
 
-Every item is enforced by an automated check (E-006).
+| Fault | Effect | Metric |
+|---|---|---|
+| `pop()` throws | `tryPop()` returns `null`: the worker backs off | `queue.driver.pop_error` |
+| `acknowledge()` throws | the job stays successful | `queue.driver.ack_error` |
+| the retry push throws | the job goes to the dead-letter queue | `queue.driver.push_error` |
+| the dead-letter write throws | counted | `queue.driver.dead_letter_error` |
+| a lifecycle listener throws | ignored | `queue.events.listener_error` |
 
-| Rule | Enforced by |
-|---|---|
-| `declare(strict_types=1)` everywhere | `SpecV4ConformanceTest` |
-| Section markers are 72 characters | `SpecV4ConformanceTest` |
-| No `toArray()` / `fromArray()` / `jsonSerialize()` (E-001) | `SpecV4ConformanceTest` |
-| Value objects are readonly (E-002) | `SpecV4ConformanceTest` |
-| No redundant `readonly` inside readonly classes | `SpecV4ConformanceTest` |
-| Exceptions only through semantic factories | `SpecV4ConformanceTest` |
-| Error codes unique and inside 4000–4099 | `SpecV4ConformanceTest` |
-| No `@package` / `@author` / `@license` tags | `SpecV4ConformanceTest` |
-| No boilerplate docblock summaries | `SpecV4ConformanceTest` |
-| Runtime requires only `php` and `kariricode/async-primitives` | `SpecV4ConformanceTest` |
-| Optional integrations declared in `suggest` | `SpecV4ConformanceTest` |
-| Quality-gate scripts, root configs, SHA-pinned CI, versioned lock (§29.1, §31, §32) | `ToolingConformanceTest` |
-| `arfa.level` and `asvs.level` declared (G4) | `ToolingConformanceTest` |
-| One contract exception family per thrown class (§8.4) | `ExceptionFamilyConformanceTest` |
-| Provider implements `Contract\DI\ServiceProvider`; `register()` only binds | `ServiceProviderContractTest` |
-| PER Coding Style | `composer cs-check` |
-| Psalm level 1 (baseline of 59 known issues) | `composer psalm` |
-| No mutable static state (§12) | `StateSafetyConformanceTest` |
-| Time through an injected PSR-20 clock, randomness through `Random\Randomizer` (§19.2) | `ClockAndRandomnessConformanceTest` |
-| Side effects documented (§17, C3) | `DocumentationConformanceTest` |
-| Examples on every public type compile and import existing classes (§17, C4) | `ExampleConformanceTest` |
-| Complexity budgets §13 (readonly DPO/VO constructors exempt from the parameter budget, ADR-011) | `composer complexity` |
-| `extra.arfa` level 1, version 1.3 | `SpecV4ConformanceTest` |
-| PHPStan level max | `composer phpstan` |
+With `RedisDriver`, a job whose acknowledgement or dead-letter write was
+lost is still reserved and returns after its lease.
 
-## 11. Known Limitations
+## 6. Middleware (ADR-004)
 
-By design, not defects:
+A middleware MAY proceed (`$next($envelope)`), short-circuit, pass a
+changed envelope, or catch and rethrow.
 
-- Deduplication does not cross process boundaries; cross-process
-  deduplication needs a lock at dispatch time (as Laravel's
-  `ShouldBeUnique` and Symfony's `DeduplicateStamp` do).
-- RedisDriver has no blocking pop: its pop is an atomic Lua script, and
-  scripts cannot block (ADR-009).
+- **`TimeoutMiddleware(timeoutSeconds = 60.0, ?metrics)`.** The limit is
+  the `timeout` stamp, else the constructor's; 0 or less disables it. With
+  ext-pcntl, outside a fiber, a SIGALRM through async-primitives'
+  `TimeoutExecutor` interrupts the job, which fails with `TimeoutException`;
+  resolution is one second. Otherwise the job cannot be interrupted: a job
+  that returns after its limit is counted as `queue.job.timeout_overrun` and
+  is not failed. A `TimeoutException` thrown by the job itself fails it.
+- **`RetryMiddleware(?isRetriable)`.** Rethrows an
+  `UnprocessableJobException` as it is. Otherwise, with a predicate, a
+  failure the predicate rejects becomes
+  `UnprocessableJobException::permanentFailure()` (4023) with the failure
+  chained; without one, async-primitives'
+  `RetryConfiguration::isTransient()` decides: a contract `Runtime` failure
+  and any exception outside the contract are retried; another contract
+  family, an `\Error` or a `\LogicException` is permanent.
+- **`DeduplicationMiddleware(ttlSeconds = 300.0, ?metrics, clock)`.** The
+  key is the `dedup_key` stamp when it is a non-empty string, else the job
+  id. A key that succeeded less than `ttlSeconds` ago, or is running, is
+  skipped: the job is acknowledged without running and counted as
+  `queue.job.deduplicated`. Only successes are remembered, in the memory of
+  one process.
+- **`LoggingMiddleware(callable $logger)`.** Calls the logger with
+  `Processing job`, then `Job completed` or `Job failed`, with the job id,
+  class, attempt, queue and the duration in milliseconds (two decimals), and
+  the error message on failure, which it rethrows.
 
-## 12. References
+`QueueServiceProvider::create()` adds `TimeoutMiddleware` with
+`jobTimeoutSeconds`, then `RetryMiddleware`.
 
-- Laravel queues: https://laravel.com/docs/12.x/queues
-- Symfony Messenger: https://symfony.com/doc/current/messenger.html
-- Symfony PR #41171 (transport rate limiter): https://github.com/symfony/symfony/pull/41171
-- Redis scripting: https://redis.io/docs/latest/develop/interact/programmability/eval-intro/
-- OWASP Deserialization Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html
+## 7. Drivers
+
+### 7.1 The contract
+
+Every driver exposes `$name`, `$clock` (PSR-20, the system clock by default)
+and `supports(DriverCapability)`. A driver that lacks a capability still
+accepts the call and degrades (a delay runs at once, a pop does not block);
+it MUST NOT throw for it. `pop()` returns the next job or `null`;
+`acknowledge()` and `fail()` settle a popped job; `size()` counts waiting
+jobs, delayed ones included; `flush()` removes them and returns how many.
+The defaults of the optional arguments are part of the contract
+(`pop($queue, 0)`, `peek($queue, 50, 0)`, `failed($queue, 50)`) and every
+built-in driver keeps them.
+
+| Capability | `MemoryDriver` | `RedisDriver` | `NullDriver` |
+|---|---|---|---|
+| `Priority`, `DelayedDispatch`, `AtomicBatch`, `DeadLetterQueue`, `Acknowledgment` | yes | yes | no |
+| `BlockingPop` | no | no | no |
+
+### 7.2 MemoryDriver and NullDriver
+
+`MemoryDriver` keeps jobs in the process: higher priority first, then FIFO;
+a delayed job becomes available on the millisecond its delay ends. It
+suits tests and single-process use; its jobs end with the process.
+`NullDriver` counts pushes in `$pushCount` and answers every query with
+nothing.
+
+### 7.3 RedisDriver (ADR-009)
+
+- Keys share the hash tag `{queue}` under the prefix (`kc_queue:` by
+  default), so a queue lives in one Redis Cluster slot: `jobs` (hash of
+  `"<readyScore>|<payload>"`), `ready`, `delayed`, `reserved` (sorted sets),
+  `deliveries` (hash), `failed` and `poison` (lists), `batch:{id}` (hash,
+  expiring after `batchTtlSeconds`, 7 days by default).
+- Order: higher priority first, then enqueue time (score
+  `−priority·10¹³ + enqueuedAtMs`), ties broken by job id (§3.3).
+- `pop()` is one Lua script: due delayed jobs and expired leases return to
+  `ready`, the next job is reserved until now + `leaseSeconds` (300 by
+  default) and its delivery is counted. Each redelivery after an expired
+  lease counts as a spent attempt; the first delivery never does. A job
+  whose budget is spent that way is dead-lettered without running.
+- `push()` puts the job in exactly one of `ready` and `delayed`, ends any
+  reservation of the same id and resets its delivery count.
+- `push()`, `pushBatch()`, `flush()`, `size()`, `status()` and the
+  quarantine run in one `MULTI`/`EXEC` each. Payloads are encoded before
+  `MULTI`; a command that fails inside it discards the transaction; an
+  `EXEC` without replies throws `DriverFailureException` 4017 with the
+  reason Redis gave, which is then cleared.
+- `acknowledge()`, `fail()`, `remove()`, `move()` and `retryFailed()` are
+  Lua scripts; a script Redis rejects throws 4015.
+- A payload that does not decode moves to `poison`, and `pop()` throws 4011
+  with the decoding failure chained; if the quarantine fails, the payload
+  stays reserved until its lease expires. Listings leave such records out.
+- Lost connections throw 4010 (push, and the dead-letter write of
+  `fail()`), 4011 (pop), 4012 (acknowledge) or 4014 (everything else), with
+  the `RedisException` chained.
+- The `\Redis` connection MUST be connected and authenticated before the
+  first call. `leaseSeconds` MUST exceed the longest job. Delays and leases
+  use the client clock: worker hosts SHOULD be NTP-synchronised.
+
+### 7.4 Inspection and batch progress (ADR-014)
+
+- `peek($queue, $limit, $offset)` lists waiting jobs in pop order, delayed
+  ones excluded; `failed($queue, $limit)` lists dead letters newest first.
+  A limit below 1 or an offset below 0 throws `InvalidConfigurationException`
+  4001.
+- `find()` sees waiting and reserved jobs; `remove()` removes a waiting job
+  and counts a batch member as cancelled; `move()` moves a waiting job to
+  another queue and refuses batch members; `retryFailed()` puts a dead letter
+  back in line before removing it from the dead-letter list.
+- Batch progress is counted by the driver, once per job, in the same atomic
+  step that settles it. `BatchProgress` refuses counts that do not add up
+  (`MalformedPayloadException` 4016).
+
+### 7.5 Rate limiting (ADR-007)
+
+`RateLimitedDriver($inner, RateLimiter $limiter, $keyPrefix = 'queue:',
+?metrics)` calls `attempt($keyPrefix . $queue)` before each pop. A denied
+attempt returns `null` without touching the inner driver and is counted as
+`queue.rate_limited`; the job keeps its place and its attempts. Every other
+operation and the clock go to the inner driver; the name is the inner name
+plus `+rate-limited`.
+
+## 8. Serialization (ADR-010)
+
+- `JsonJobSerializer(?allowedClasses)` writes a JSON object with every
+  envelope field; the job is PHP-serialized inside a base64 field.
+  Decoding checks the type of every field, allows at most the JSON nesting
+  depth of 64 levels that `json_decode()` counts, requires context headers
+  that map strings to strings and stamp names that are strings.
+- `PhpJobSerializer(?allowedClasses)` uses `serialize()`; the payload MUST
+  decode to a `JobEnvelope`.
+- Both pass `allowed_classes` explicitly: the envelope's own classes plus
+  the list, or any class when the list is `null`. `UnserializeGuard` turns
+  an `unserialize()` warning into `MalformedPayloadException` 4041 with the
+  warning chained as an `\ErrorException`, and refuses a `false` result
+  unless the payload was `serialize(false)`.
+- `SignedJobSerializer($inner, $key)` prefixes 64 hexadecimal characters of
+  HMAC-SHA256 and a dot, and verifies them with `hash_equals()` before the
+  inner serializer sees the payload (4042). Keys MUST have 32 bytes or more
+  (4043).
+- A job that cannot be encoded throws `SerializerMisuseException` 4040 with
+  PHP's error chained. Messages never contain payload bytes.
+
+## 9. Workers (ADR-001, ADR-005, ADR-006)
+
+### 9.1 Configuration
+
+| `QueueConfiguration` field | Default | Rule (4001 otherwise) |
+|---|---|---|
+| `name` | `'default'` | not empty |
+| `defaultPriority` | `Normal` | — |
+| `defaultMaxRetries` | 3 | ≥ 0 |
+| `workerMinSleepMs` | 100.0 | > 0 |
+| `workerMaxSleepMs` | 5000.0 | ≥ `workerMinSleepMs` |
+| `workerMemoryLimitMb` | 128 | ≥ 1 |
+| `jobTimeoutSeconds` | 60.0 | ≥ 0 (0 disables) |
+| `workerBackoffMultiplier` | 1.5 | ≥ 1 |
+| `workerConcurrency` | 4 | ≥ 1 |
+| `workerDrainTimeoutSeconds` | 30.0 | ≥ 0 |
+
+All workers poll the same way: after a job they poll again at once; while
+the queue is empty they wait `workerMinSleepMs`, multiplied by
+`workerBackoffMultiplier` after each empty poll, up to `workerMaxSleepMs`.
+`maxJobs` counts the jobs of one `run()` or `start()`; 0 means no limit.
+`processedCount` and `failedCount` keep the totals.
+
+### 9.2 QueueWorker
+
+`run()` blocks and processes one job at a time. It stops when `stop()` is
+called (from a job or a signal handler), after `maxJobs`, or when the
+process memory reaches `workerMemoryLimitMb` after a job. It reports
+`onWorkerStarted`, `onQueueEmpty` and `onWorkerStopped`.
+
+### 9.3 FiberQueueWorker
+
+`run()` blocks and runs up to `workerConcurrency` jobs, each in its own
+fiber. A job yields to the others only through `JobFibers::cooperate()` on
+the worker's own `JobFibers` (`$worker->jobFibers`, or one given to the
+constructor); `cooperate()` does nothing in any other fiber. A job that
+suspends its fiber any other way fails permanently: 4023 with
+`WorkerMisuseException` 4033 as its cause; one that swallows that failure
+and suspends again is abandoned. After `stop()`, `maxJobs` or the memory
+limit, running jobs get `workerDrainTimeoutSeconds` to finish and the rest
+are abandoned (`queue.fiber_worker.abandoned`); abandoned jobs stay
+reserved. Hard timeouts do not apply inside fibers (§6).
+
+### 9.4 EventLoopWorker
+
+`start(int $maxJobs = 0)` schedules polling on the caller's
+kariricode/eventloop loop, one timer per poll, and returns; it never runs
+the loop. Each poll runs in a fiber, so a job MAY await an event-loop
+`Suspension`. `start()` and `stop()` are idempotent; `stop()` cancels the
+pending timer; a `stop()` from inside a job ends the chain; only the chain
+of the latest `start()` schedules polls.
+
+### 9.5 WorkerPool and GracefulShutdown
+
+`WorkerPool` groups `ObservableWorker`s of one process: `attach()`,
+`stopAll()`, `registerSignalHandlers()` and the sums `runningCount`,
+`totalProcessed`, `totalFailed`, `workerCount`, `workerIds`. It runs no
+worker: blocking workers need one process each. `GracefulShutdown`, given a
+`SignalHandler` or building one when ext-pcntl is loaded, listens to
+SIGTERM, SIGINT and SIGQUIT and runs its callbacks in order; without
+ext-pcntl and without a handler, `register()` does nothing. `wasSignaled()`
+dispatches pending signals first.
+
+## 10. Context propagation (ADR-016)
+
+With a `ContextPropagator` in `QueueTelemetry`, `dispatch()` and
+`dispatchBatch()` store `capture()`'s headers in the envelope, and
+`processEnvelope()` calls `restore()` with them before the job runs. With a
+`ContextStorage`, workers call `JobQueue::clearContext()` after every job;
+`JobQueue` never clears on its own, so a job run inline keeps its caller's
+context. Jobs running together under `FiberQueueWorker` need a storage that
+keeps one context per fiber.
+
+## 11. Integrations (ADR-003)
+
+| Class | Needs | Behaviour |
+|---|---|---|
+| `EventLoopWorker` | kariricode/eventloop | §9.4 |
+| `CancellationBridge::bind($worker, $token)` | kariricode/eventloop | stops the worker at once if the token is cancelled, else on cancellation |
+| `PromiseDispatcher($queue, $loop)` | kariricode/async | `dispatch()` and `dispatchBatch()` on the loop's next tick; the promise resolves with what was dispatched, or rejects with the failure; it reports the enqueueing, never the job's outcome |
+| `RateLimitedDriver` | a `Resilience\RateLimiter` (kariricode/rate-limiter) | §7.5 |
+| `EventDispatchBridge($dispatcher)` | psr/event-dispatcher | §12.3 |
+| `RedisDriver` | ext-redis | §7.3 |
+
+Using a class without its package fails with PHP's class-not-found error.
+
+## 12. Observability
+
+### 12.1 Metrics
+
+Through async-primitives' `MetricsCollector`, latencies in milliseconds:
+
+| Metric | Type | Recorded by |
+|---|---|---|
+| `queue.dispatched`, `queue.batch_dispatched` | counter | `JobQueue` |
+| `queue.batch_size` | gauge | `JobQueue` |
+| `queue.dispatch.duration`, `queue.job.duration` | latency | `JobQueue` |
+| `queue.job.completed`, `queue.job.failed`, `queue.job.retried`, `queue.job.dead_letter`, `queue.job.permanent_failure` | counter | `JobQueue` |
+| `queue.driver.pop_error`, `queue.driver.ack_error`, `queue.driver.push_error`, `queue.driver.dead_letter_error`, `queue.events.listener_error` | counter | `JobQueue` |
+| `queue.job.timeout_overrun` | counter | `TimeoutMiddleware` |
+| `queue.job.deduplicated` | counter | `DeduplicationMiddleware` |
+| `queue.rate_limited` | counter | `RateLimitedDriver` |
+| `queue.worker.started`, `queue.worker.stopped` | counter | `QueueWorker` |
+| `queue.worker.jobs_processed` | gauge | `QueueWorker` |
+| `queue.fiber_worker.started`, `.stopped`, `.foreign_suspension`, `.abandoned`, `.fiber_error` | counter | `FiberQueueWorker` |
+| `queue.fiber_worker.jobs_processed` | gauge | `FiberQueueWorker` |
+| `queue.evloop_worker.started`, `queue.evloop_worker.stopped` | counter | `EventLoopWorker` |
+| `queue.evloop_worker.processed` | gauge | `EventLoopWorker` |
+
+### 12.2 Lifecycle callbacks
+
+`JobQueue` calls `onJobDispatched`, `onJobProcessed`, `onJobFailed` and
+`onJobRetried`; `QueueWorker` calls `onWorkerStarted`, `onQueueEmpty` and
+`onWorkerStopped`, while the other two workers report through metrics only.
+Callbacks from `JobQueue` are fail-open (§5.3).
+
+### 12.3 PSR-14
+
+`EventDispatchBridge` dispatches `JobDispatched` (id, class, queue),
+`JobProcessed` (id, class, duration), `JobFailed` (id, class, error
+message, attempt), `JobRetried` (id, attempt, delay) and `WorkerStarted`
+(worker id, queue). Worker stops and empty queues dispatch nothing.
+
+## 13. Service provider (ADR-012)
+
+`QueueServiceProvider(QueueConfiguration)` implements kariricode/contract's
+`DI\ServiceProvider`. `register()` binds the configuration; a `JobQueue`
+singleton built by `create()` from the container's `QueueDriver`,
+`QueueTelemetry` and `BackoffStrategy` when bound; a `QueueWorker` factory
+on that queue; a `WorkerPool` singleton; and `QueueInspector` as the
+queue's driver. It resolves nothing; `boot()` does nothing. Without a
+container: `create(?driver, ?config, ?telemetry, ?backoff)` (a
+`MemoryDriver`, an in-memory metrics collector and `ExponentialBackoff` by
+default, plus the middleware of §6), `createWorker()` and `createPool()`.
+
+## 14. Exceptions (ADR-012)
+
+Every exception is final, implements one kariricode/contract family through
+a kariricode/exception base, and is built by a named constructor. Messages
+are fixed text prefixed `[QU_<code>]`; values from the caller go through
+`quote()`, and what a backend or decoder reported is chained, never
+repeated.
+
+| Code | Case | Exception | Family |
+|---|---|---|---|
+| 4001 | `InvalidConfiguration` | `InvalidConfigurationException::invalidValue()` | Configuration |
+| 4010 | `PushFailed` | `DriverFailureException::pushFailed()` | Runtime |
+| 4011 | `PopFailed` | `DriverFailureException::popFailed()` | Runtime |
+| 4012 | `AcknowledgeFailed` | `DriverFailureException::acknowledgeFailed()` | Runtime |
+| 4014 | `OperationFailed` | `DriverFailureException::operationFailed()` | Runtime |
+| 4015 | `ScriptFailed` | `DriverFailureException::scriptFailed()` | Runtime |
+| 4016 | `InconsistentBatch` | `MalformedPayloadException::inconsistentBatch()` | Protocol |
+| 4017 | `TransactionFailed` | `DriverFailureException::transactionFailed()` | Runtime |
+| 4020 | `HandlerNotFound` | `UnprocessableJobException::handlerNotFound()` | Configuration |
+| 4023 | `PermanentFailure` | `UnprocessableJobException::permanentFailure()` | Configuration |
+| 4024 | `InvalidIdentifier` | `InvalidInputException::invalidIdentifier()` | Validation |
+| 4025 | `InvalidDispatchOption` | `InvalidInputException::invalidDispatchOption()` | Validation |
+| 4033 | `ForeignSuspension` | `WorkerMisuseException::foreignSuspension()` | Configuration |
+| 4040 | `EncodeFailed` | `SerializerMisuseException::encodeFailed()` | Configuration |
+| 4041 | `DecodeFailed` | `MalformedPayloadException::decodeFailed()` | Protocol |
+| 4042 | `SignatureMismatch` | `MalformedPayloadException::signatureMismatch()` | Protocol |
+| 4043 | `WeakSigningKey` | `SerializerMisuseException::weakSigningKey()` | Configuration |
+
+The block is 4000–4099: 4000–4009 configuration, 4010–4019 drivers,
+4020–4029 jobs and dispatch input, 4030–4039 workers, 4040–4049
+serialization. From 4.0.0 on a code MUST NOT be renumbered or reused; a new
+one takes the next free number in its range. Failures from other packages
+keep their codes, async-primitives' `TimeoutException` and
+`ProcessSignalException` among them.
+
+## 15. Limits
+
+- **At least once.** On Redis a job can run twice after its lease expires;
+  handlers SHOULD be idempotent.
+- **Polling.** No driver blocks on pop; workers poll with backoff.
+- **Deduplication** is per process; across processes it needs a lock at
+  dispatch, which this package does not provide.
+- **Cooperative fibers.** A job that blocks without cooperating holds every
+  fiber of its worker; hard timeouts need ext-pcntl and no fiber.
+- **Brokers.** Drivers exist for memory and Redis only; AMQP, SQS and Redis
+  Streams are not provided.
+- **Key rotation.** A signed payload verifies with one key; rotating it
+  requires draining the queue.

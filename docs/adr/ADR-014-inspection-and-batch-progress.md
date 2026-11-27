@@ -1,7 +1,7 @@
-# ADR-014: Inspection and Batch Progress in the Driver
+# ADR-014 — Inspection and Batch Progress in the Driver
 
-## Status: Accepted
-## Date: 2026-10-01
+**Status:** Accepted
+**Date:** 2026-10-01
 
 Related: ADR-009 (at-least-once delivery), ADR-012 (exception families).
 

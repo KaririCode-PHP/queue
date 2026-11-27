@@ -1,14 +1,13 @@
-# ADR-012: Contract Exception Families and Service Provider
+# ADR-012 — Exceptions, the QU Code Block 4000–4099 and the Service Provider
 
-## Status: Accepted
-## Date: 2026-10-01
+**Status:** Accepted
+**Date:** 2026-10-01 (revised 2026-11-27)
 
 ## Context
 
-`kariricode/contract` 2.11.0 adds six exception families (Spec V4.3.3 §8.4)
-and the `DI\ServiceProvider` / `DI\BindableContainer` pair. Each exception
-implements exactly one family, and the families carry a promise the edge and
-retry policies rely on:
+kariricode/contract 2.11 defines the exception families of Spec V4.3.3 §8.4
+and the `DI\ServiceProvider` / `DI\BindableContainer` pair. Each family
+carries a promise that edges and retry policies rely on:
 
 | Family | Contract definition | Retry |
 |---|---|---|
@@ -18,79 +17,98 @@ retry policies rely on:
 | `NotFound` | lookup by identity found nothing | no |
 | `Validation` | caller-supplied input broke a rule the caller controls | no |
 
-Before this change none of the 24 exception classes of the async stack
-implemented a family, several classes mixed failures of different kinds,
-and both retry paths (`RetryMiddleware`, `RetryExecutor`) repeated every
-failure by default.
+The development line had an abstract `QueueException` root and four
+abstract categories (`DriverException`, `JobException`,
+`SerializationException`, `WorkerException`) with one final subclass per
+family. Codes were integers inside the factories, messages interpolated the
+caller's values and the messages of other exceptions, and six factories were
+never called (an unsupported capability, a processing failure, max retries
+exceeded, already running, not running, shutdown timeout). The Spec
+identifies a failure by its family plus a code from the block that the
+ecosystem registry (kariricode/exception, CODE-BLOCKS.md) gives one package;
+erratum E-047 forbids repeating input unquoted in a message.
 
 ## Decision
 
-**Classification rules** for these infrastructure packages:
+- The registry gives kariricode/queue block 4000–4099 under the prefix QU;
+  kariricode/exception 2.0.2 lists it, so the constraint is `^2.0.2`. The
+  enum is `QuCode`, after the prefix. The block follows the modules:
+  4000–4009 configuration, 4010–4019 drivers, 4020–4029 jobs and dispatch
+  input, 4030–4039 workers, 4040–4049 serialization.
+- Codes, one per outcome:
 
-- `Runtime` only for faults that can pass by themselves: timeouts, exhausted
-  pools, driver I/O, crashed workers, failures after every retry.
-- `Configuration` for anything fixed by changing code, setup or environment,
-  **including misuse of the API** (illegal state, invalid argument from
-  application code). Classifying misuse as `Runtime` would make retry
-  policies repeat bugs; as `Validation`, the edge would answer 422 for a
-  server-side defect.
-- `Protocol` where stored payloads are parsed: decode failures, signature
-  mismatches and identifiers inside a payload (wrapped by the serializer).
-- `NotFound` for an unknown loop callback identifier.
-- `Validation` is not used: these packages never validate end-user input.
+  | Code | Case | Class (family) | Thrown by |
+  |---|---|---|---|
+  | 4001 | `InvalidConfiguration` | `InvalidConfigurationException` (Configuration) | `QueueConfiguration`, `RedisDriverOptions`, inspection pages below 1 job or before offset 0 |
+  | 4010 | `PushFailed` | `DriverFailureException` (Runtime) | `push()`, `pushBatch()`, `dispatch()`, `dispatchBatch()`, the dead-letter write of `fail()` |
+  | 4011 | `PopFailed` | `DriverFailureException` (Runtime) | `pop()`, a poison payload included |
+  | 4012 | `AcknowledgeFailed` | `DriverFailureException` (Runtime) | `acknowledge()` |
+  | 4014 | `OperationFailed` | `DriverFailureException` (Runtime) | counts, `flush()` and inspection |
+  | 4015 | `ScriptFailed` | `DriverFailureException` (Runtime) | a Lua script Redis rejected |
+  | 4016 | `InconsistentBatch` | `MalformedPayloadException` (Protocol) | batch counts that do not add up |
+  | 4017 | `TransactionFailed` | `DriverFailureException` (Runtime) | an `EXEC` Redis aborted |
+  | 4020 | `HandlerNotFound` | `UnprocessableJobException` (Configuration) | a job class with no handler |
+  | 4023 | `PermanentFailure` | `UnprocessableJobException` (Configuration) | `RetryMiddleware`, `FiberQueueWorker` |
+  | 4024 | `InvalidIdentifier` | `InvalidInputException` (Validation) | `JobIdentifier` |
+  | 4025 | `InvalidDispatchOption` | `InvalidInputException` (Validation) | `DispatchOptions` |
+  | 4033 | `ForeignSuspension` | `WorkerMisuseException` (Configuration) | the cause of 4023 under `FiberQueueWorker` |
+  | 4040 | `EncodeFailed` | `SerializerMisuseException` (Configuration) | a job that cannot be encoded |
+  | 4041 | `DecodeFailed` | `MalformedPayloadException` (Protocol) | a payload that does not decode to an allowed envelope |
+  | 4042 | `SignatureMismatch` | `MalformedPayloadException` (Protocol) | `SignedJobSerializer` |
+  | 4043 | `WeakSigningKey` | `SerializerMisuseException` (Configuration) | a signing key under 32 bytes |
 
-**Structure.** Root bases (`QueueException`, `AsyncException`,
-`EventLoopException`, `AsyncPrimitivesException`) are abstract and implement no
-family. A category whose failures span families (`DriverException`,
-`JobException`, `SerializationException`, `WorkerException` here) is
-abstract too and gets one final subclass per family; its factories stay
-where they were and return the subclass, so `catch (DriverException)` and
-`JobException::permanentFailure()` keep working. Codes are unchanged.
-
-| Category (Queue) | Runtime | Configuration | Protocol |
-|---|---|---|---|
-| `DriverException` | `DriverFailureException` | `UnsupportedCapabilityException` | — |
-| `JobException` | `JobFailedException` | `UnprocessableJobException` | — |
-| `SerializationException` | — | `SerializerMisuseException` | `MalformedPayloadException` |
-| `WorkerException` | `ShutdownTimeoutException` | `WorkerMisuseException` | — |
-| `QueueException` | — | `InvalidConfigurationException` | — |
-
-**Retry by family.** With no predicate, `RetryMiddleware` and
-`RetryExecutor` ask `RetryConfiguration::isTransient()`: a `Runtime` failure
-is retried, any other family goes straight to the dead-letter path, and a
-throwable outside the contract is retried as before.
-
-**Provider.** `QueueServiceProvider` implements `DI\ServiceProvider`:
-`register()` only binds (a `JobQueue` singleton, a `QueueWorker`
-factory, a `WorkerPool` singleton) and resolves the driver, telemetry and
-backoff from the container at build time; `boot()` has nothing to wire. The
-static `create()` / `createWorker()` helpers stay for use without a
-container.
-
-## Alternatives Considered
-
-- **One family per category, moving minority factories elsewhere.** Would
-  break `JobException::permanentFailure()` and `catch` blocks for no gain.
-- **`Runtime` for API misuse.** Contradicts the contract's own definition
-  ("the same call may succeed later") and drives pointless retries.
+- Seven final classes on the kariricode/exception bases, built by named
+  constructors only (a conformance test checks it). Messages are fixed
+  text; a value from the caller goes through `quote()`, and what a backend or
+  decoder reported is chained as the previous exception, never repeated.
+- Classification: `Runtime` only for faults that can pass by themselves
+  (driver I/O, an aborted transaction, a rejected script). `Configuration`
+  for anything fixed by changing code, setup or environment, misuse of the
+  API included: a job that suspends outside `cooperate()`, a weak key, a job
+  that cannot be encoded, a missing handler, a failure classified as
+  permanent. `Protocol` where stored bytes are parsed. `Validation` for input
+  the caller passes and can correct: identifiers and dispatch options.
+  `NotFound` is not used: lookups return `null` (`find()`, `batch()`).
+- 4013, 4021, 4022, 4030–4032 and 4050–4059 belonged to the unused factories
+  and to the removed `RateLimitMiddleware` (ADR-007). No version had been
+  published, so they are simply not assigned; from 4.0.0 on a code is never
+  renumbered or reused.
+- `RetryMiddleware` without a predicate retries by family (ADR-008).
+- `QueueServiceProvider` implements `DI\ServiceProvider`. `register()` only
+  binds: the `QueueConfiguration`; a `JobQueue` singleton built by
+  `create()` from the driver, telemetry and backoff the container has
+  bound; a `QueueWorker` factory; a `WorkerPool` singleton; and the
+  inspection port (ADR-014) as the queue's driver. `boot()` has nothing to
+  wire. The static `create()`, `createWorker()` and
+  `createPool()` serve applications without a container.
 
 ## Consequences
 
-### Positive
-- The edge, loggers and retry policies classify every failure of the stack
-  without knowing its classes; a conformance test keeps it that way.
+- Handlers branch on `$e->errorCode` (a `QuCode`) or on the family; edges,
+  loggers and retry policies classify every failure without knowing these
+  classes.
 - Misconfigured jobs are dead-lettered on the first attempt instead of
-  consuming their retry budget.
+  spending their retry budget.
+- Codes are stable API; a new one takes the next free number in its range.
+- The QU row of CODE-BLOCKS.md moves from "claimed" to "released" with this
+  release.
 
-### Negative
-- `kariricode/contract` ^2.11 becomes a runtime dependency of all four
-  packages, so their lock files wait for that tag.
-- API misuse under `Configuration` is this stack's reading of the contract;
-  the contract should say it explicitly (proposed for 2.12). Cancellation
-  (`EventLoop\CancelledException`) is `Runtime` and retry policies should
-  not repeat it.
+## Alternatives Considered
+
+- **Keep the abstract categories with one subclass per family.** Rejected:
+  callers map the family, kariricode/exception already provides the bases,
+  and six of the factories had no caller.
+- **`Runtime` for API misuse.** Rejected: the contract's definition ("the
+  same call may succeed later") does not hold, and retry policies would
+  repeat bugs.
+- **Dispatch options as Configuration** (the development line). Rejected:
+  the caller passes them and can correct them, which is the definition of
+  Validation.
 
 ## References
-- KaririCode Contract 2.11.0, `Exception\*` and `DI\*` docblocks.
-- KaririCode Spec V4.3.3 §8.4, §8.5, §20.1.
-- RFC 9110 §15.5 and §15.6 (status codes the edge maps families to).
+
+- KaririCode Spec V4.3.3 §8.4, §8.5, E-047.
+- kariricode/contract 2.11 `Exception\*`, `DI\*`; kariricode/exception
+  `ErrorCode`, CODE-BLOCKS.md.
+- https://github.com/KaririCode-PHP/exception/blob/main/CODE-BLOCKS.md
+- RFC 9110 §15.5 and §15.6 (the status codes edges map families to).

@@ -1,34 +1,11 @@
-# KaririCode\Queue
+# KaririCode Queue
 
-> Part of the KaririCode Framework — ARFA 1.3, Spec V4.0 (conformance level 1).
+Job queue for PHP 8.4: drivers for memory and Redis, a middleware
+pipeline, three kinds of worker (one job at a time, fibers, event loop),
+batches and dead letters. On Redis, delivery is at least once: a job leaves
+the store only when it is acknowledged, dead-lettered or pushed again.
 
-Job queue for PHP 8.4 with at-least-once delivery on Redis, a middleware
-pipeline and three worker models — blocking, fiber and event loop — behind
-one API. One runtime dependency: `kariricode/async-primitives`.
-
-## Why KaririCode\Queue
-
-- **No lost jobs on Redis.** Jobs are leased, not removed, on pop. A worker
-  that crashes mid-job releases its lease and the job is redelivered;
-  crash-looping jobs are dead-lettered and undecodable payloads are
-  quarantined (ADR-009).
-- **Failures that don't duplicate work.** A failed acknowledgement never
-  re-runs a successful job; with ext-pcntl, timeouts interrupt the job instead
-  of failing it after it finished (under FiberQueueWorker an overrun is
-  reported when the job returns); permanent failures skip retries (ADR-008).
-- **Throttling without failures.** Rate limits are enforced before pop, so a
-  throttled job keeps its place and its attempts (ADR-007).
-- **Signed payloads.** Opt-in HMAC-SHA256 stops forged payloads before
-  `unserialize()` (ADR-010).
-- **Three worker models, one manager.** `QueueWorker` (one job at a time),
-  `FiberQueueWorker` (concurrent I/O-bound jobs in one process) and
-  `EventLoopWorker` (shares a loop with servers and timers).
-
-### When not to use it
-
-No AMQP, SQS or Kafka drivers; no dashboard; no batch-completion callbacks;
-deduplication is per worker process; no blocking pop. If you need these
-today, Laravel Queue or Symfony Messenger cover them.
+[![CI](https://github.com/KaririCode-PHP/queue/actions/workflows/ci.yml/badge.svg)](https://github.com/KaririCode-PHP/queue/actions/workflows/ci.yml)
 
 ## Installation
 
@@ -36,377 +13,325 @@ today, Laravel Queue or Symfony Messenger cover them.
 composer require kariricode/queue
 ```
 
-| Optional package | Enables |
+Requires PHP 8.4. Runtime dependencies: kariricode/async-primitives,
+kariricode/contract, kariricode/exception and psr/clock. The optional parts
+need their own package, and fail with PHP's class-not-found error without
+it:
+
+| Package | Enables |
 |---|---|
-| `ext-redis` | `RedisDriver` |
-| `kariricode/eventloop` | `EventLoopWorker`, `CancellationBridge` |
-| `kariricode/async` | `PromiseDispatcher` |
-| `kariricode/rate-limiter` ^4.0 | An implementation of that port |
-| `psr/event-dispatcher` | `EventDispatchBridge` (PSR-14 events) |
+| ext-redis | `Driver\RedisDriver` |
+| kariricode/eventloop | `Integration\EventLoopWorker`, `Integration\CancellationBridge` |
+| kariricode/async | `Integration\PromiseDispatcher` |
+| kariricode/rate-limiter | a limiter for `Integration\RateLimitedDriver` |
+| psr/event-dispatcher | `Integration\EventDispatchBridge` (PSR-14 events) |
 
-`kariricode/contract` ^2.11 is required: it supplies the exception families,
-`DI\ServiceProvider`, and the `Resilience\RateLimiter` port of `RateLimitedDriver`.
-
-## Quick Start
+## Quick start
 
 ```php
 use KaririCode\Queue\Contract\Job;
 use KaririCode\Queue\Contract\JobHandler;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Driver\RedisDriver;
-use KaririCode\Queue\Driver\RedisDriverOptions;
 use KaririCode\Queue\Provider\QueueServiceProvider;
 use KaririCode\Queue\Serializer\JsonJobSerializer;
 use KaririCode\Queue\Serializer\SignedJobSerializer;
-use KaririCode\Queue\ValueObject\DispatchOptions;
 
 final readonly class SendWelcomeEmail implements Job
 {
-    public function __construct(public int $userId)
-    {
-    }
+    public function __construct(public int $userId) {}
 }
 
 final class SendWelcomeEmailHandler implements JobHandler
 {
     public function handle(Job $job, JobEnvelope $envelope): void
     {
-        // Must be idempotent: at-least-once delivery can run it twice.
+        assert($job instanceof SendWelcomeEmail);
+        echo "welcome mail for user {$job->userId}, attempt {$envelope->attempts}\n";
     }
 }
 
 $redis = new \Redis();
 $redis->connect('127.0.0.1');
 
-$serializer = new SignedJobSerializer(
-    new JsonJobSerializer([SendWelcomeEmail::class]),
-    $_ENV['QUEUE_SIGNING_KEY'], // at least 32 bytes
-);
-
-$queue = QueueServiceProvider::create(
-    driver: new RedisDriver($redis, $serializer, new RedisDriverOptions(leaseSeconds: 120)),
-);
+// Signed payloads and an allow-list: only these classes are ever unserialized
+$serializer = new SignedJobSerializer(new JsonJobSerializer([SendWelcomeEmail::class]), $signingKey); // 32 bytes or more
+$queue = QueueServiceProvider::create(driver: new RedisDriver($redis, $serializer));
 $queue->registerHandler(SendWelcomeEmail::class, new SendWelcomeEmailHandler());
 
-$queue->dispatch(new SendWelcomeEmail(userId: 42), new DispatchOptions(maxRetries: 3));
+$queue->dispatch(new SendWelcomeEmail(userId: 42));
 
-// In the worker process:
-QueueServiceProvider::createWorker($queue)->run();
+// In the worker process, with the same handlers registered:
+QueueServiceProvider::createWorker($queue)->run(maxJobs: 1);
+// welcome mail for user 42, attempt 1
 ```
 
-`create()` installs the default middleware (logging, a 60 s timeout,
-failure classification). Keep `leaseSeconds` above the job timeout.
-`QueueConfiguration` sets the default queue, priority, retry budget and the
-worker settings (polling bounds, backoff, concurrency, memory, drain);
-`DispatchOptions` overrides queue, priority, delay or retries per dispatch;
-`QueueTelemetry` carries metrics and lifecycle callbacks. Invalid values are
-rejected (4001, 4025).
+`create()` adds the default middleware: a 60-second job timeout and the
+classification of failures as retriable or permanent. Handlers MUST be
+idempotent: on Redis a job runs again if its worker dies before
+acknowledging it.
 
-## Delivery Guarantees
-
-```
-dispatch ──► ready/delayed ──► reserved (lease) ──► handler
-                                   │                   │
-                     lease expired │         ok ──► acknowledge ──► gone
-                    (worker crash) │        fail ─┬► retry (backoff) ──► delayed
-                                   ▼              └► dead-letter (budget spent
-                                 ready                or permanent failure)
-```
-
-- **At-least-once** with `RedisDriver`; a job may run twice after a lease
-  expires, so handlers must be idempotent. `MemoryDriver` is in-process
-  only (tests, single-process tools).
-- **Retries**: `maxRetries` counts retries after the first run
-  (`maxRetries: 3` → up to 4 runs). Delays come from AsyncPrimitives'
-  `BackoffStrategy` (exponential by default).
-- **Permanent failures** go straight to the dead-letter queue: a missing
-  handler, or an exception rejected by `RetryMiddleware`'s predicate.
-- **Backend faults** during pop, acknowledge, retry or dead-lettering are
-  counted as `queue.driver.*` metrics and never stop a worker.
-
-## Middleware Pipeline
-
-Middleware wrap the handler; the first one added is the outermost.
+## Dispatching
 
 ```php
+use KaririCode\Queue\Enum\JobPriority;
+use KaririCode\Queue\ValueObject\DispatchOptions;
+
+$queue->dispatch(new SendWelcomeEmail(7), new DispatchOptions(queue: 'mail', priority: JobPriority::High, delaySeconds: 30, maxRetries: 5));
+
+$batch = $queue->dispatchBatch([new SendWelcomeEmail(1), new SendWelcomeEmail(2)], new DispatchOptions(queue: 'mail'));
+$progress = $queue->batch($batch->id, $batch->queue);
+echo "{$progress->total} jobs, {$progress->pending} pending\n";
+// 2 jobs, 2 pending
+```
+
+Defaults come from `QueueConfiguration` (queue `default`, priority
+`Normal`, 3 retries). `maxRetries` counts retries after the first run:
+`maxRetries: 3` means at most 4 runs. Higher priority runs first, then
+dispatch order, even within one millisecond. A batch is pushed atomically
+by the built-in drivers, and its progress is counted once per job.
+
+## Failures, retries and dead letters
+
+```php
+use KaririCode\AsyncPrimitives\Retry\FixedBackoff;
+use KaririCode\Queue\Core\JobQueue;
+use KaririCode\Queue\Driver\MemoryDriver;
 use KaririCode\Queue\Middleware\RetryMiddleware;
+use KaririCode\Queue\ValueObject\DispatchOptions;
 
-$queue->addMiddleware(new RetryMiddleware(
-    static fn (\Throwable $e): bool => !$e instanceof \DomainException, // DomainException = permanent
-));
+$queue = new JobQueue(new MemoryDriver(), backoff: new FixedBackoff(0));
+$queue->addMiddleware(new RetryMiddleware()); // a LogicException, or any non-Runtime contract failure, is permanent
+$queue->registerHandler(SendWelcomeEmail::class, new class implements JobHandler {
+    public function handle(Job $job, JobEnvelope $envelope): void
+    {
+        throw new \RuntimeException('SMTP timeout'); // may pass: retried
+    }
+});
+$queue->dispatch(new SendWelcomeEmail(42), new DispatchOptions(maxRetries: 1));
+
+$queue->processNext(); // fails, retried after the backoff
+$queue->processNext(); // fails again: no retry left, dead-lettered
+
+[$dead] = $queue->driver->failed('default');
+echo "{$dead->failReason} after {$dead->attempts} runs\n";
+// SMTP timeout after 2 runs
+$queue->driver->retryFailed('default', $dead->id->value); // back in line, attempts reset
 ```
 
-| Middleware | Purpose |
+Retry delays come from kariricode/async-primitives' `BackoffStrategy`
+(`ExponentialBackoff` by default), rounded up to whole seconds. A job with
+no registered handler, or one whose failure `RetryMiddleware` classifies as
+permanent, goes straight to the dead-letter queue with its root cause as
+the reason. Backend faults during pop, acknowledgement, retry or
+dead-lettering are counted as `queue.driver.*` metrics and never stop a
+worker.
+
+## Middleware
+
+Middleware wraps the handler; the first one added is the outermost.
+
+| Middleware | What it does |
 |---|---|
-| `LoggingMiddleware` | Start, completion and failure lines through a callable logger |
-| `TimeoutMiddleware` | Hard timeout via SIGALRM (ext-pcntl, outside fibers); overrun metric otherwise |
-| `DeduplicationMiddleware` | Skips a job whose ID or `dedup_key` stamp completed within a TTL — per process |
-| `RetryMiddleware` | Classifies failures as retriable or permanent |
-
-## Rate Limiting
-
-Delegated to the `KaririCode\Contract\Resilience\RateLimiter` port
-(implemented by `kariricode/rate-limiter`), before the job is popped:
+| `TimeoutMiddleware` | With ext-pcntl, outside a fiber, interrupts a job after its limit (one-second resolution); elsewhere counts the overrun without failing the job |
+| `RetryMiddleware` | Classifies failures: with your predicate, or by contract family (`Runtime` is retried) |
+| `DeduplicationMiddleware` | Skips a job whose id, or `dedup_key` stamp, succeeded within a TTL, in one process |
+| `LoggingMiddleware` | Start, completion and failure lines through your logger callable |
 
 ```php
-use KaririCode\Queue\Integration\RateLimitedDriver;
+use KaririCode\Queue\Middleware\LoggingMiddleware;
 
-$driver = new RateLimitedDriver(new RedisDriver($redis), $rateLimiter, keyPrefix: 'queue:');
+$queue->addMiddleware(new LoggingMiddleware(static fn (string $message, array $context) => $logger->info($message, $context)));
 ```
-
-A denied token looks like an empty queue to the worker: the job stays in
-place and keeps its attempts. The limit is per queue and is never exceeded;
-a throttled queue holds its worker, so give it a dedicated worker.
-
-## Payload Security
-
-Both serializers use `unserialize()` for the job object. When the backend
-can be written by anything other than your application, sign payloads and
-list the job classes:
-
-```php
-$serializer = new SignedJobSerializer(new PhpJobSerializer([SendWelcomeEmail::class]), $key);
-```
-
-Forged or altered payloads fail with `SerializationException` (4042)
-before any object is created.
 
 ## Workers
+
+`QueueWorker` runs one job at a time and suits blocking code. After a job it
+polls again at once; while the queue is empty it sleeps from
+`workerMinSleepMs` up to `workerMaxSleepMs`. It stops on `stop()`, after
+`maxJobs` jobs of the run, or when the process memory passes
+`workerMemoryLimitMb`.
+
+`FiberQueueWorker` runs up to `workerConcurrency` jobs in one process, each
+in a fiber. Scheduling is cooperative: jobs overlap only where a handler
+calls `cooperate()` on the worker's `JobFibers`.
 
 ```php
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\Worker\FiberQueueWorker;
+use KaririCode\Queue\Worker\JobFibers;
 
-$worker = new FiberQueueWorker($queue, new QueueConfiguration(workerConcurrency: 16));
-$queue->registerHandler(ImportFeed::class, new ImportFeedHandler($worker->jobFibers));
-$worker->run();
+final class ImportFeedHandler implements JobHandler
+{
+    public function __construct(private readonly JobFibers $fibers) {}
+
+    public function handle(Job $job, JobEnvelope $envelope): void
+    {
+        foreach (['a', 'b'] as $chunk) {
+            echo "{$job->userId}{$chunk} ";
+            $this->fibers->cooperate(); // let the other jobs run
+        }
+    }
+}
+
+$queue = new JobQueue(new MemoryDriver());
+$worker = new FiberQueueWorker($queue, new QueueConfiguration(workerConcurrency: 2));
+$queue->registerHandler(SendWelcomeEmail::class, new ImportFeedHandler($worker->jobFibers));
+$queue->dispatch(new SendWelcomeEmail(1));
+$queue->dispatch(new SendWelcomeEmail(2));
+$worker->run(maxJobs: 2);
+// 1a 2a 1b 2b
 ```
 
-Scheduling is cooperative: jobs overlap only where their handler calls
-`cooperate()` on the worker's `JobFibers`, received through its constructor —
-for example between `curl_multi_exec()` rounds. Ownership lives on that
-instance, never in process-wide state (Spec V4.3.3 §12), so another worker's
-fibers are never suspended. A job that never calls it runs start to finish, as in `QueueWorker`.
-No event loop runs inside this worker, so a job that suspends for one (an
-EventLoop `Suspension`) is failed permanently with an explicit reason (4033)
-instead of being resumed with a fake value. The loop sleeps only when idle.
+A job that suspends its fiber any other way (an event-loop `Suspension`,
+say) fails permanently (4023, caused by 4033): no event loop runs inside
+this worker. Measured with PHP 8.4.23, a suspended fiber adds about 9 KB of
+RSS and 17 KB of heap to a 31 MB worker process (ADR-005).
 
-Measured with PHP 8.4.23: an idle worker process with the queue runtime
-loaded uses about 31 MB RSS; each suspended fiber adds about 9 KB RSS and
-17 KB of heap (ADR-005).
+`EventLoopWorker` polls on a kariricode/eventloop loop it shares with
+servers and timers, and never runs the loop itself. Each poll runs in a
+fiber, so a job may await the loop.
 
 ```php
-use KaririCode\EventLoop\LoopDriver;
+use KaririCode\EventLoop\LoopFactory;
 use KaririCode\Queue\Integration\EventLoopWorker;
 
-$loop = new LoopDriver();
-(new EventLoopWorker(loop: $loop, queue: $queue))->start();
-$loop->run(); // shares the loop with servers and other timers
+$loop = LoopFactory::create();
+$queue->dispatch(new SendWelcomeEmail(3), new DispatchOptions(queue: 'mail'));
+(new EventLoopWorker($loop, $queue, new QueueConfiguration(name: 'mail')))->start(maxJobs: 1);
+$loop->run(); // returns once the worker has stopped and nothing else is scheduled
 ```
-
-Inside `EventLoopWorker` a job may await an EventLoop `Suspension` (covered
-by the integration suite); jobs still run one at a time, while the loop keeps
-serving its other callbacks during the wait.
 
 A blocking worker occupies its process: run one process per worker under a
-process manager (systemd, Supervisor, Kubernetes). `WorkerPool` groups the
-workers of one process — typically one `EventLoopWorker` per queue on a
-shared loop — to stop them together on SIGTERM and read their counters.
-
-## Lifecycle Events
-
-`JobQueue` reports every job through `WorkerEventHandler`;
-`EventDispatchBridge` turns the callbacks into PSR-14 events
-(`JobDispatched`, `JobProcessed`, `JobFailed`, `JobRetried`,
-`WorkerStarted`). A listener that throws is counted as
-`queue.events.listener_error` and never affects the job.
-
-```php
-$events = new EventDispatchBridge($psr14Dispatcher);
-$queue = QueueServiceProvider::create(driver: $driver, telemetry: new QueueTelemetry(events: $events));
-```
-
-## Coordinated Shutdown
-
-```php
-use KaririCode\EventLoop\Cancellation\CancellationSource;
-use KaririCode\Queue\Integration\CancellationBridge;
-
-$source = new CancellationSource();
-CancellationBridge::bind($worker, $source->token); // any QueueWorker, FiberQueueWorker or EventLoopWorker
-$source->cancel(); // the worker finishes the current job, then stops
-```
-
-`GracefulShutdown` does the same for SIGTERM, SIGINT and SIGQUIT through
-AsyncPrimitives' `SignalHandler`.
+process manager. `WorkerPool` groups the workers of one process to stop them
+together, on demand or on SIGTERM, SIGINT and SIGQUIT (`GracefulShutdown`,
+through async-primitives' `SignalHandler`), and sums their counters.
+`CancellationBridge::bind($worker, $token)` stops a worker when an event-loop
+cancellation token is cancelled.
 
 ## Drivers
 
-| Capability | MemoryDriver | RedisDriver | NullDriver |
+| Capability | `MemoryDriver` | `RedisDriver` | `NullDriver` |
 |---|---|---|---|
-| Priority | yes | yes | — |
-| DelayedDispatch | yes | yes | — |
-| AtomicBatch | yes | yes | — |
-| BlockingPop | — | — | — |
-| DeadLetterQueue | yes | yes | — |
-| Acknowledgment | yes | yes | — |
-`RedisDriver` has no blocking pop: its pop is a Lua script, which cannot
-block, so workers poll with adaptive backoff.
+| Priority, delays, atomic batches, dead letters, acknowledgement | yes | yes | no |
+| Blocking pop | no | no | no |
 
-## Inspection and Batch Progress
+`RedisDriver` keeps a queue's keys under one hash tag, so a queue lives in
+one Redis Cluster slot. Pop is one Lua script that reserves the next job
+with a lease (`leaseSeconds`, 300 by default); a job whose lease expires is
+delivered again, and each such redelivery spends an attempt, so a job that
+keeps killing its worker ends up dead-lettered. Keep `leaseSeconds` above
+the job timeout and worker hosts NTP-synchronised. A payload that does not
+decode is moved to a `poison` list. `MemoryDriver` keeps jobs in the
+process: tests and single-process tools.
 
-Every driver is also a `QueueInspector`: list what waits, find, remove or move a job, browse and
-retry dead letters, and read real counts (ADR-014).
+Every driver is also a `QueueInspector`:
 
 ```php
-$status = $queue->status('emails');           // pending, processing and failed, from the store
-$waiting = $queue->driver->peek('emails', limit: 20);
-foreach ($queue->driver->failed('emails') as $deadLetter) {
-    $queue->driver->retryFailed('emails', (string) $deadLetter->id);
-}
-
-$batch = $queue->dispatchBatch($jobs);
-$progress = $queue->batch($batch->id, $batch->queue);
-// $progress->completed, ->failed, ->cancelled, ->pending, ->finished
+$queue->status('mail');                       // pending, processing, failed
+$queue->driver->peek('mail', limit: 20);      // waiting jobs, in pop order
+$queue->driver->find('mail', $jobId);
+$queue->driver->move($jobId, 'mail', 'mail-slow');
+$queue->driver->remove('mail', $jobId);
 ```
 
-A job is counted once, in the same atomic step that acknowledges or dead-letters it, so a
-redelivered job is not counted twice. Batch jobs stay in their queue (`move()` refuses them),
-and Redis keeps batch records for `batchTtlSeconds` (7 days by default). Jobs of one priority run in
-dispatch order, batches included, even within one millisecond: `JobQueue` issues monotonic UUIDv7 IDs
-and Redis breaks score ties by ID (ADR-015).
-
-## Context and Trace Propagation
-
-A worker runs jobs long after the request that dispatched them, in another process. Give the queue
-a `ContextPropagator` and the dispatching context travels with each job as string headers (W3C
-`traceparent`/`tracestate` with KaririCode Observability), restored right before the job runs; give it
-the contract's `ContextStorage` and workers clear it after every job, so no trace, tenant or identity
-reaches the next one (ADR-016).
+`RateLimitedDriver` asks a kariricode/contract `RateLimiter` before each
+pop. A denied attempt looks like an empty queue, so the job keeps its place
+and its attempts; give a throttled queue its own worker.
 
 ```php
-$queue = new JobQueue($driver, telemetry: new QueueTelemetry(
-    propagator: new TracePropagator($contextStorage), // a small bridge to your tracer
-    context: $contextStorage,
+use KaririCode\Queue\Integration\RateLimitedDriver;
+
+$driver = new RateLimitedDriver(new RedisDriver($redis, $serializer), $rateLimiter, keyPrefix: 'queue:');
+```
+
+## Payload security
+
+Both serializers rebuild the job with `unserialize()`, always with an
+explicit `allowed_classes`. When anything other than your application can
+write to the backend, sign the payloads (HMAC-SHA256, verified before
+decoding) and list the job classes. A forged or altered payload fails with
+`MalformedPayloadException` 4042 before any object is created.
+
+## Observability
+
+Metrics go to an async-primitives `MetricsCollector` (counters, gauges and
+latencies in milliseconds: `queue.dispatched`, `queue.job.duration`,
+`queue.job.failed`, `queue.driver.pop_error` and more, listed in SPEC-001
+§12). Lifecycle callbacks go to a `WorkerEventHandler`; `EventDispatchBridge`
+turns them into PSR-14 events. A listener that throws is counted and never
+affects a job.
+
+```php
+use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
+use KaririCode\Queue\Integration\EventDispatchBridge;
+use KaririCode\Queue\ValueObject\QueueTelemetry;
+
+$queue = QueueServiceProvider::create(driver: $driver, telemetry: new QueueTelemetry(
+    metrics: new InMemoryMetricsCollector(),
+    events: new EventDispatchBridge($psr14Dispatcher),
 ));
 ```
 
-Workers own the scope: `JobQueue` restores but never clears, so a job run inline keeps the
-caller's context. Jobs running concurrently under `FiberQueueWorker` need a storage that keeps one
-context per fiber.
+With a `ContextPropagator`, the dispatching request's context (a W3C
+`traceparent`, say) travels in the envelope as string headers and is
+restored before the job runs. With kariricode/contract's `ContextStorage`,
+workers clear it after every job, so nothing one job stored reaches the next
+(ADR-016).
 
-## Comparison
-
-Scope of each project as documented by it; KaririCode entries are
-verified by this package's test suite.
-
-| Topic | KaririCode\Queue 4.0 | Laravel Queue | Symfony Messenger |
-|---|---|---|---|
-| Rate limiting | Before pop; job keeps its attempts | `RateLimited` job middleware releases the job; the release counts as an attempt [1] | Per transport; blocks the whole worker when the limit is hit [4] |
-| Deduplication | Per worker process, at consume time | `ShouldBeUnique` lock at dispatch [2] | `DeduplicateStamp` lock at dispatch, since 7.3 [5] |
-| Redis crash safety | Lease + reclaim in one Lua script | Reserved set + `retry_after` [3] | Streams consumer group, reclaim after `redeliver_timeout` [6] |
-| Skip retries | `JobException::permanentFailure()` | `$job->fail()` / `failOnTimeout` [1] | `UnrecoverableMessageHandlingException` [6] |
-| Payload protection | HMAC signing (integrity) | `ShouldBeEncrypted` (encryption) [1] | Serializer choice |
-| Concurrency in one worker | Fibers (I/O-bound) | One job per process | One message per process |
-
-[1] https://laravel.com/docs/12.x/queues ·
-[2] https://laravel.com/docs/12.x/queues#unique-jobs ·
-[3] https://github.com/laravel/framework/blob/12.x/src/Illuminate/Queue/RedisQueue.php ·
-[4] https://github.com/symfony/symfony/pull/41171 ·
-[5] https://symfony.com/blog/new-in-symfony-8-1-messenger-improvements ·
-[6] https://symfony.com/doc/current/messenger.html
-
-## Ecosystem Position
-
-```
-kariricode/async-primitives (required) ── backoff, metrics, signals, timeouts
-        ▲
-kariricode/queue ──► kariricode/eventloop   (suggest) EventLoopWorker, CancellationBridge
-                 ──► kariricode/async       (suggest) PromiseDispatcher
-                 ──► kariricode/contract    (require) exception families, DI provider, RateLimiter port
-                 ──► psr/event-dispatcher   (suggest) EventDispatchBridge
-```
-
-## Architecture
-
-```
-src/
-├── Contract/     ContextPropagator, Job, JobHandler, JobMiddleware, JobSerializer, ObservableWorker, QueueDriver, QueueInspector, Stoppable, Worker, WorkerEventHandler
-├── Core/         BatchProgress, DispatchedBatch, JobEnvelope, JobIdentifier, JobIdentifierSequence, JobQueue, JobResult, QueueStatus
-├── Driver/       MemoryDriver, NullDriver, RedisDriver, RedisDriverOptions
-├── Enum/         DriverCapability, JobPriority, JobStatus
-├── Event/        JobDispatched, JobFailed, JobProcessed, JobRetried, WorkerStarted
-├── Exception/    DriverException, DriverFailureException, InvalidConfigurationException, JobException, JobFailedException, MalformedPayloadException, QueueException, SerializationException, SerializerMisuseException, ShutdownTimeoutException, UnprocessableJobException, UnsupportedCapabilityException, WorkerException, WorkerMisuseException
-├── Integration/  CancellationBridge, EventDispatchBridge, EventLoopWorker, PromiseDispatcher, RateLimitedDriver
-├── Middleware/   DeduplicationMiddleware, LoggingMiddleware, RetryMiddleware, TimeoutMiddleware
-├── Provider/     QueueServiceProvider
-├── Serializer/   JsonJobSerializer, PhpJobSerializer, SignedJobSerializer, UnserializeGuard
-├── ValueObject/  DispatchOptions, QueueConfiguration, QueueTelemetry
-├── Worker/       FiberQueueWorker, GracefulShutdown, JobFibers, MemoryGuard, QueueWorker, WorkerPool
-```
-
-Design decisions: `docs/adr/ADR-001` … `ADR-010`. Specification:
-`docs/spec/SPEC-001-queue-component.md`.
-
-### Through a container
-
-`QueueServiceProvider` implements `KaririCode\Contract\DI\ServiceProvider`:
-`register()` binds a `JobQueue` singleton (default middleware), a
-`QueueWorker` factory and a `WorkerPool`, taking `QueueDriver`,
-`QueueTelemetry` and `BackoffStrategy` from the container when bound.
+## Service provider
 
 ```php
+use KaririCode\Queue\Contract\QueueDriver;
+use KaririCode\Queue\Core\JobQueue;
+use KaririCode\Queue\Worker\QueueWorker;
+
+// $container: a KaririCode\Contract\DI\BindableContainer
 $container->instance(QueueDriver::class, new RedisDriver($redis, $serializer));
 (new QueueServiceProvider(new QueueConfiguration(name: 'mail')))->register($container);
+
+$queue = $container->get(JobQueue::class);       // a singleton, with the default middleware
+$worker = $container->get(QueueWorker::class);   // a new worker on that queue
 ```
 
-### Time and randomness
-
-Each driver owns the queue's clock (`QueueDriver::$clock`, PSR-20): delays and
-leases are measured against it, and `JobQueue` stamps envelopes and UUIDv7
-identifiers on the same timeline. Pass a clock you control in tests instead
-of sleeping — `new MemoryDriver($clock)`, or `RedisDriver`'s fourth argument.
+The provider also binds a `WorkerPool` singleton and the `QueueInspector`
+(the queue's driver), and takes `QueueTelemetry` and `BackoffStrategy` from
+the container when they are bound.
 
 ## Errors
 
-Every exception implements exactly one family of `kariricode/contract`
-(Spec V4.3.3 §8.4): `Configuration` (11), `Runtime` (7), `Protocol` (2); codes stay in 4000–4099. Catch the family to
-decide a response or a retry: only `Runtime` failures may succeed when
-repeated, and the default retry predicate repeats nothing else.
+Every exception implements one family of kariricode/contract:
+`Configuration` for what a retry cannot fix, `Runtime` for a fault that may
+pass, `Protocol` for stored bytes that do not decode, `Validation` for input
+the caller can correct. Codes are in block 4000–4099 (prefix QU, ADR-012),
+and messages start with `[QU_<code>]`.
 
-## Development
+| Code | Exception | When |
+|---|---|---|
+| 4001 | `InvalidConfigurationException` | a configuration value, Redis option or inspection page out of range |
+| 4010 | `DriverFailureException` (Runtime) | a push, or a dead-letter write, failed |
+| 4011 | `DriverFailureException` (Runtime) | a pop failed, or met a payload that does not decode |
+| 4012 | `DriverFailureException` (Runtime) | an acknowledgement failed |
+| 4014 | `DriverFailureException` (Runtime) | a count, flush or inspection failed |
+| 4015 | `DriverFailureException` (Runtime) | Redis rejected a Lua script |
+| 4016 | `MalformedPayloadException` (Protocol) | batch counts that do not add up |
+| 4017 | `DriverFailureException` (Runtime) | Redis aborted a transaction |
+| 4020 | `UnprocessableJobException` | no handler for the job's class |
+| 4023 | `UnprocessableJobException` | a failure classified as permanent |
+| 4024 | `InvalidInputException` (Validation) | a job identifier that is not an RFC 9562 UUID |
+| 4025 | `InvalidInputException` (Validation) | dispatch options out of range |
+| 4033 | `WorkerMisuseException` | a job suspended its fiber outside `cooperate()` (the cause of 4023) |
+| 4040 | `SerializerMisuseException` | a job that cannot be encoded |
+| 4041 | `MalformedPayloadException` (Protocol) | a payload that does not decode to an allowed envelope |
+| 4042 | `MalformedPayloadException` (Protocol) | a missing or wrong signature |
+| 4043 | `SerializerMisuseException` | a signing key under 32 bytes |
 
-Tool configuration lives at the repository root (Spec V4.3.3 §31), and every
-quality-gate check is a Composer script (§29.1):
+## Documentation
 
-```bash
-composer install
-composer check       # PER-CS, PHPStan max, Psalm level 1, complexity, tests, conformance
-composer infection   # mutation testing, MSI >= 80% (needs pcov or xdebug)
-composer security    # composer audit --locked
-composer sbom        # CycloneDX 1.5 SBOM from composer.lock
-```
-
-- `composer.lock` is committed once `kariricode/async-primitives`, `kariricode/eventloop`, `kariricode/async` and `kariricode/contract` 2.11 are published; until then Composer cannot resolve them.
-- Psalm runs at level 1 against a baseline of 59 known issues
-  (`psalm-baseline.xml`); the gate is met when the baseline is empty.
-- Types marked `@internal` are implementation details, outside the SemVer promise.
-- CI pins every action to a full commit SHA (`.github/workflows/ci.yml`).
-
-The Redis integration tests use `REDIS_HOST` / `REDIS_PORT` (default
-`127.0.0.1:6379`) and are skipped when no server is reachable.
-
-## Metrics
-
-Measured on 2026-09-30 (PHP 8.4.23, Redis 7.0.15):
-
-| Item | Value |
-|---|---|
-| Source | 61 files, 3,559 non-blank lines |
-| Tests | 1468 tests, about 10,000 assertions — property-based runs vary (Unit, Integration, Conformance) |
-| Static analysis | PHPStan level max: 0 errors · Psalm level 1: 59 baseline issues |
-| Runtime dependencies | 1 (`kariricode/async-primitives`) |
-| Error codes | 20, range 4000–4099 |
+- [SPEC-001](docs/spec/SPEC-001-queue-component.md): the normative behaviour.
+- [ADRs](docs/adr/): the decisions behind it.
+- [Quality report](docs/quality/QD-V433-COMPLIANCE.md): the gates and their numbers.
+- [CHANGELOG](CHANGELOG.md), [SECURITY](SECURITY.md), [CONTRIBUTING](CONTRIBUTING.md).
 
 ## License
 

@@ -1,68 +1,50 @@
-# ADR-002: Retry Backoff Delegation to AsyncPrimitives\BackoffStrategy
+# ADR-002 — Retry Backoff Delegated to AsyncPrimitives' BackoffStrategy
 
-## Status: Accepted
-## Date: 2026-03-08
+**Status:** Accepted
+**Date:** 2026-03-08
 
 ## Context
 
-JobQueue's retry logic originally used hardcoded exponential backoff:
-
-```php
-$backoffSeconds = (int) (2 ** $failed->attempts);
-```
-
-This ignored AsyncPrimitives' BackoffStrategy contract, which provides four
-pluggable strategies (ExponentialBackoff, LinearBackoff, FixedBackoff,
-JitteredBackoff) with configurable base delay, max delay, and jitter factor.
-
-The hardcoded approach had three problems:
-
-1. **No jitter**: All workers retrying the same job hit the driver
-   simultaneously (thundering herd on retry).
-2. **No max cap**: Attempt 20 = 2²⁰ = 1,048,576 seconds (~12 days).
-3. **Not testable**: No way to inject a deterministic backoff for tests.
+The first retry path waited `2 ** $attempts` seconds. That had no jitter,
+so workers retrying jobs that failed together hit the backend together; no
+cap, so attempt 20 waited 2²⁰ seconds (about 12 days); and no seam for a
+deterministic delay in tests. kariricode/async-primitives already defines
+`Contract\BackoffStrategy` (`calculateDelay(int $attempt): int`, in
+milliseconds) with `ExponentialBackoff`, `LinearBackoff`, `FixedBackoff`
+and `JitteredBackoff`.
 
 ## Decision
 
-Accept `BackoffStrategy` as an optional constructor parameter in
-`JobQueue`. Default to `ExponentialBackoff` (backward compatible).
-
-```php
-public function __construct(
-    private readonly QueueDriver $driver,
-    private readonly ?MetricsCollector $metrics = null,
-    ?BackoffStrategy $backoff = null,
-) {
-    $this->backoff = $backoff ?? new ExponentialBackoff();
-}
-```
-
-The retry path now delegates:
-
-```php
-$delayMs = $this->backoff->calculateDelay($failed->attempts);
-$delaySeconds = (int) ceil($delayMs / 1000);
-```
-
-## Alternatives Considered
-
-### A) Keep hardcoded, add jitter manually
-Rejected: still not pluggable, violates OCP.
-
-### B) Accept a callable instead of contract
-Rejected: no type safety, no `maxDelay()` introspection.
-
-### C) Create Queue-specific BackoffStrategy
-Rejected: duplicates AsyncPrimitives' contract for no reason.
+- `JobQueue` takes a `?BackoffStrategy` (its fourth constructor argument,
+  after the driver, the configuration and the telemetry; ADR-011). The
+  default is `ExponentialBackoff`, in the provider's `create()` too.
+- The retry delay is `ceil(calculateDelay($attempts) / 1000)` seconds: the
+  strategy counts milliseconds, an envelope carries its delay in whole
+  seconds.
+- The strategy only spaces retries. Whether a job is retried at all depends
+  on `maxRetries` and on the failure (ADR-008).
 
 ## Consequences
 
-### Positive
-- Thundering herd prevention via JitteredBackoff
-- Configurable max delay prevents absurd retry windows
-- Testable with deterministic FixedBackoff
-- Consistent retry semantics across Queue, Async, CircuitBreaker
+- Jitter (`JitteredBackoff`) spreads retries of jobs that failed together;
+  each strategy caps its delay.
+- Tests inject a strategy that returns 0 (`tests/Fixture/ZeroBackoff.php`)
+  instead of waiting.
+- Queue retries and `RetryExecutor` of async-primitives share one notion of
+  backoff.
+- A delay below one second rounds up to one second.
 
-### Negative
-- Backoff returns milliseconds, queue delays are in seconds —
-  requires `ceil($ms / 1000)` conversion (trivial)
+## Alternatives Considered
+
+- **Keep the formula and add jitter by hand.** Rejected: still not
+  replaceable, and a second backoff implementation in the ecosystem.
+- **A callable instead of the contract.** Rejected: no type, and no
+  `hasJitter()`.
+- **A queue-specific strategy interface.** Rejected: it would duplicate the
+  contract for no gain.
+
+## References
+
+- kariricode/async-primitives `Contract\BackoffStrategy`, `Retry\*`.
+- ADR-008, ADR-011.
+- https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/

@@ -1,66 +1,64 @@
-# ADR-004: Middleware Pipeline over Stamp/Trait Patterns
+# ADR-004 — Middleware Pipeline over Stamp and Trait Patterns
 
-## Status: Accepted
-## Date: 2026-03-08
+**Status:** Accepted
+**Date:** 2026-03-08 (revised 2026-11-27)
 
 ## Context
 
-Queue processing requires cross-cutting concerns: retry, timeout, rate
-limiting, deduplication, logging. Three patterns were evaluated:
+Running a job involves concerns that are not the job's: a timeout, the
+classification of a failure, skipping a duplicate, logging. Three patterns
+were weighed:
 
-### A) Symfony's Stamp/Envelope pattern
-Stamps are metadata attached to an envelope. Middleware reads stamps to
-decide behavior. Complex to implement, requires stamp serialization,
-and the envelope grows with each middleware.
-
-### B) Laravel's trait-based approach
-Traits like `ShouldBeUnique`, `WithoutOverlapping` are mixed into job
-classes. Tightly couples concerns to job definition. Cannot compose
-at runtime. Violates SRP.
-
-### C) Chain of Responsibility (callable chain)
-Each middleware wraps the next handler. Clean composition, runtime
-configurable, zero coupling to job classes.
+- **Stamps read by middleware** (Symfony Messenger): metadata attached to
+  the envelope decides what each middleware does; the stamps travel and are
+  serialized with it, and the envelope grows with each concern.
+- **Traits on the job class** (Laravel's `ShouldBeUnique`,
+  `WithoutOverlapping`): the concern is fixed in the job's definition and
+  cannot be composed at runtime.
+- **A chain of callables** (Chain of Responsibility): each middleware wraps
+  the next; the job class knows nothing of it.
 
 ## Decision
 
-Adopt Chain of Responsibility with the `JobMiddleware` contract:
-
-```php
-interface JobMiddleware
-{
-    public function process(JobEnvelope $envelope, callable $next): void;
-}
-```
-
-Pipeline is built from inside out in `JobQueue`:
-
-```
-Logging → Timeout → Dedup → Retry → Handler
-
-Rate limiting is no longer a middleware: it happens before pop, in
-`RateLimitedDriver` (ADR-007). `RetryMiddleware` classifies failures;
-retry scheduling stays in JobQueue (ADR-008).
-```
-
-Each middleware can:
-- **Proceed**: `$next($envelope)`
-- **Short-circuit**: return without calling `$next`
-- **Transform**: `$next($envelope->withX(...))`
-- **Catch/retry**: wrap `$next` in try/catch
+- Contract: `JobMiddleware::process(JobEnvelope $envelope, callable $next):
+  void`. A middleware proceeds (`$next($envelope)`), short-circuits (returns
+  without calling `$next`), transforms (`$next($envelope->withStamp(...))`)
+  or catches and rethrows.
+- `JobQueue::addMiddleware()` appends; the first added is the outermost
+  wrapper and the handler is innermost.
+- Built in: `TimeoutMiddleware` and `RetryMiddleware` (ADR-008),
+  `DeduplicationMiddleware` (skips a job whose key succeeded within a TTL,
+  in one worker's memory, with its own clock; ADR-013) and
+  `LoggingMiddleware`, which takes the application's logger callable and
+  has no default sink.
+- `QueueServiceProvider::create()` adds the timeout, then the
+  classification: timeout → retry → handler. Logging and deduplication are
+  opt-in.
+- Rate limiting is not a middleware: it happens before pop, in
+  `RateLimitedDriver` (ADR-007).
+- Stamps (`JobEnvelope::$stamps`) remain, as per-job parameters that a
+  middleware reads (`timeout`, `dedup_key`), not as the way to compose.
 
 ## Consequences
 
-### Positive
-- Runtime composable — add/remove middleware per queue
-- Job classes stay clean — zero middleware awareness
-- Simpler than Symfony stamps (no serialization)
-- More flexible than Laravel traits (runtime config)
+- Middleware is added or left out per queue at runtime; job classes stay
+  free of it.
+- Order matters. `create()` sets the recommended order, and a test pins
+  "first added is outermost".
+- Each middleware adds one stack frame per job.
+- Logging happens only where the application gives a logger, so nothing is
+  written to `error_log()` by default.
 
-### Negative
-- Stack depth grows with middleware count (O(n) frames)
-- Order matters — misconfigured order can cause subtle bugs
+## Alternatives Considered
 
-### Mitigation
-- QueueServiceProvider enforces recommended order
-- Each middleware is independently testable
+- **Stamps as the composition mechanism.** Rejected: middleware state
+  would be serialized with every envelope.
+- **Traits on job classes.** Rejected: couples concerns to job definitions
+  and rules out composition at runtime.
+
+## References
+
+- Gamma, E. et al. (1994). *Design Patterns*, "Chain of Responsibility".
+- https://symfony.com/doc/current/messenger.html#middleware
+- https://laravel.com/docs/12.x/queues#job-middleware
+- ADR-007, ADR-008, ADR-013.

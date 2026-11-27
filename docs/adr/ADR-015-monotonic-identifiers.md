@@ -1,7 +1,7 @@
-# ADR-015: Monotonic Identifiers
+# ADR-015 — Monotonic Identifiers
 
-## Status: Accepted
-## Date: 2026-10-01
+**Status:** Accepted
+**Date:** 2026-10-01
 
 Related: ADR-009 (at-least-once delivery), ADR-013 (the driver owns the clock).
 

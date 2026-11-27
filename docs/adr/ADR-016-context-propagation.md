@@ -1,7 +1,7 @@
-# ADR-016: Context Propagation Through the Envelope
+# ADR-016 — Context Propagation Through the Envelope
 
-## Status: Accepted
-## Date: 2026-10-01
+**Status:** Accepted
+**Date:** 2026-10-01
 
 Related: ADR-013 (the driver owns the clock), ADR-014 (inspection and batch progress).
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Conformance;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -13,6 +14,7 @@ use PHPUnit\Framework\TestCase;
  * properties cannot be readonly, so every one of them is mutable; static
  * variables inside functions are the same hazard.
  */
+#[CoversNothing]
 final class StateSafetyConformanceTest extends TestCase
 {
     /** @return iterable<string, array{class-string, string}> */

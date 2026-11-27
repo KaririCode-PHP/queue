@@ -6,17 +6,22 @@ namespace KaririCode\Queue\Tests\Unit\Integration;
 
 use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
 use KaririCode\Queue\Core\JobQueue;
+use KaririCode\Queue\Driver\MemoryDriver;
 use KaririCode\Queue\Enum\DriverCapability;
 use KaririCode\Queue\Integration\RateLimitedDriver;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
+use KaririCode\Queue\Tests\Fixture\ReadsContractDefaults;
 use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\Tests\Fixture\StubRateLimiter;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
+#[CoversClass(RateLimitedDriver::class)]
 final class RateLimitedDriverTest extends TestCase
 {
+    use ReadsContractDefaults;
     use ReadsMetrics;
 
     public function testDeniedTokenLeavesTheJobQueuedAndUntouched(): void
@@ -29,7 +34,8 @@ final class RateLimitedDriverTest extends TestCase
         $manager->registerHandler(SampleJob::class, $handler);
         $manager->dispatch(new SampleJob());
 
-        self::assertNull($manager->processNext());
+        $throttled = $manager->processNext();
+        self::assertNull($throttled);
         self::assertSame(0, $handler->calls);
         self::assertSame(1, $inner->size('default'));
         self::assertSame(1, self::counter($metrics, 'queue.rate_limited'));
@@ -62,5 +68,59 @@ final class RateLimitedDriverTest extends TestCase
         self::assertSame($inner->supports(DriverCapability::Priority), $driver->supports(DriverCapability::Priority));
         self::assertSame(1, $driver->size('default'));
         self::assertSame(1, $driver->flush('default'));
+    }
+
+    public function testEverythingButPopGoesStraightToTheInnerDriver(): void
+    {
+        $inner = new MemoryDriver();
+        $driver = new RateLimitedDriver($inner, new StubRateLimiter(allow: false));
+        $queue = new JobQueue($driver);
+        $single = $queue->dispatch(new SampleJob('single'));
+        $batch = $queue->dispatchBatch([new SampleJob('member')]);
+
+        self::assertSame(2, $driver->size('default'));
+        self::assertSame($inner->supports(DriverCapability::Priority), $driver->supports(DriverCapability::Priority));
+        self::assertSame('memory+rate-limited', $driver->name);
+        self::assertSame($inner->clock, $driver->clock);
+        self::assertCount(2, $driver->peek('default'));
+        self::assertSame($single->id->value, $driver->find('default', $single->id->value)?->id->value);
+        self::assertSame(1, $driver->batch('default', $batch->id)?->total);
+        self::assertSame(2, $driver->status('default')->pending);
+        self::assertTrue($driver->move($single->id->value, 'default', 'other'));
+        self::assertTrue($driver->remove('default', $batch->envelopes[0]->id->value));
+        self::assertNull($driver->pop('default'), 'the limiter still says no');
+
+        $reserved = $inner->pop('other');
+        self::assertNotNull($reserved);
+        $driver->fail('other', $reserved, 'boom');
+        self::assertCount(1, $driver->failed('other'));
+        self::assertTrue($driver->retryFailed('other', $single->id->value));
+        $again = $inner->pop('other');
+        self::assertNotNull($again);
+        $driver->acknowledge('other', $again);
+        self::assertNull($driver->find('other', $single->id->value), 'acknowledged');
+        self::assertSame(0, $driver->flush('other'));
+    }
+
+    public function testOptionalArgumentsKeepTheContractsDefaults(): void
+    {
+        $inner = new MemoryDriver();
+        $driver = new RateLimitedDriver($inner, new StubRateLimiter(allow: true));
+        $queue = new JobQueue($driver);
+
+        for ($i = 0; $i < 52; ++$i) {
+            $queue->dispatch(new SampleJob("job-{$i}"));
+        }
+
+        self::assertSame(self::optionalArguments(), self::optionalArguments(RateLimitedDriver::class));
+        self::assertCount(50, $driver->peek('default'), 'the inner driver got the default page size');
+
+        for ($i = 0; $i < 52; ++$i) {
+            $popped = $driver->pop('default');
+            self::assertNotNull($popped);
+            $driver->fail('default', $popped, 'boom');
+        }
+
+        self::assertCount(50, $driver->failed('default'));
     }
 }

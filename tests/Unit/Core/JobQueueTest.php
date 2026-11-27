@@ -4,16 +4,14 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Unit\Core;
 
-use KaririCode\Queue\ValueObject\QueueTelemetry;
-use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
 use KaririCode\Queue\Contract\JobMiddleware;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobQueue;
-use KaririCode\Queue\Enum\JobStatus;
-use KaririCode\Queue\ValueObject\QueueConfiguration;
+use KaririCode\Queue\Core\JobResult;
 use KaririCode\Queue\Enum\JobPriority;
-use KaririCode\Queue\Exception\DriverException;
+use KaririCode\Queue\Enum\JobStatus;
+use KaririCode\Queue\Exception\DriverFailureException;
 use KaririCode\Queue\Middleware\RetryMiddleware;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
 use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
@@ -21,8 +19,15 @@ use KaririCode\Queue\Tests\Fixture\RecordingEvents;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\Tests\Fixture\ZeroBackoff;
+use KaririCode\Queue\ValueObject\DispatchOptions;
+use KaririCode\Queue\ValueObject\QueueConfiguration;
+use KaririCode\Queue\ValueObject\QueueTelemetry;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
+#[CoversClass(JobQueue::class)]
+#[CoversClass(JobResult::class)]
+#[CoversClass(DispatchOptions::class)]
 final class JobQueueTest extends TestCase
 {
     use ReadsMetrics;
@@ -173,19 +178,19 @@ final class JobQueueTest extends TestCase
     {
         $this->driver->pushError = new \RuntimeException('connection refused');
 
-        $this->expectException(DriverException::class);
+        $this->expectException(DriverFailureException::class);
         $this->manager->dispatch(new SampleJob());
     }
 
     public function testDispatchDoesNotWrapDriverExceptionsTwice(): void
     {
-        $original = DriverException::pushFailed('default', new \RuntimeException('down'));
+        $original = DriverFailureException::pushFailed('default', new \RuntimeException('down'));
         $this->driver->pushError = $original;
 
         try {
             $this->manager->dispatch(new SampleJob());
-            self::fail('DriverException expected');
-        } catch (DriverException $caught) {
+            self::fail('DriverFailureException expected');
+        } catch (DriverFailureException $caught) {
             self::assertSame($original, $caught);
         }
     }
@@ -200,7 +205,7 @@ final class JobQueueTest extends TestCase
         while ($manager->processNext() !== null) {
         }
 
-        self::assertSame(['dispatched', 'failed', 'retried', 'processed'], $events->calls);
+        self::assertSame(['dispatched', 'failed', 'retried:0', 'processed'], $events->calls);
     }
 
     public function testFailingListenerNeverAffectsTheJob(): void
@@ -260,15 +265,19 @@ final class JobQueueTest extends TestCase
      */
     private function tracer(string $name, array &$trace): JobMiddleware
     {
-        return new class ($name, $trace) implements JobMiddleware {
-            /** @param list<string> $trace */
-            public function __construct(private readonly string $name, private array &$trace) {}
+        $record = static function (string $step) use (&$trace): void {
+            $trace[] = $step;
+        };
+
+        return new class ($name, $record) implements JobMiddleware {
+            /** @param \Closure(string): void $record */
+            public function __construct(private readonly string $name, private readonly \Closure $record) {}
 
             public function process(JobEnvelope $envelope, callable $next): void
             {
-                $this->trace[] = "{$this->name}:before";
+                ($this->record)($this->name . ':before');
                 $next($envelope);
-                $this->trace[] = "{$this->name}:after";
+                ($this->record)($this->name . ':after');
             }
         };
     }

@@ -4,14 +4,22 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Unit\Core;
 
+use KaririCode\Queue\Core\BatchProgress;
+use KaririCode\Queue\Core\DispatchedBatch;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Driver\MemoryDriver;
+use KaririCode\Queue\Exception\DriverFailureException;
+use KaririCode\Queue\Tests\Fixture\FaultyDriver;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\ValueObject\DispatchOptions;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
+#[CoversClass(JobQueue::class)]
+#[CoversClass(DispatchedBatch::class)]
+#[CoversClass(BatchProgress::class)]
 final class JobQueueBatchTest extends TestCase
 {
     public function testABatchIsFollowedFromDispatchToItsEnd(): void
@@ -32,5 +40,31 @@ final class JobQueueBatchTest extends TestCase
         self::assertNotNull($progress);
         self::assertSame([1, 1, true], [$progress->completed, $progress->failed, $progress->finished]);
         self::assertSame(1, $queue->status()->failed, 'status counts the dead letter instead of reporting 0');
+    }
+
+    public function testABatchThatTheDriverCannotStoreIsADriverFailure(): void
+    {
+        $driver = new FaultyDriver();
+        $queue = new JobQueue($driver);
+        $refused = new \RuntimeException('connection refused');
+        $driver->pushError = $refused;
+
+        try {
+            $queue->dispatchBatch([new SampleJob()]);
+            self::fail('the driver refused the batch');
+        } catch (DriverFailureException $e) {
+            self::assertSame(4010, $e->getCode());
+            self::assertSame($refused, $e->getPrevious(), 'the cause is chained');
+        }
+
+        $original = DriverFailureException::pushFailed('default', $refused);
+        $driver->pushError = $original;
+
+        try {
+            $queue->dispatchBatch([new SampleJob()]);
+            self::fail('the driver refused the batch');
+        } catch (DriverFailureException $e) {
+            self::assertSame($original, $e, 'a driver failure is not wrapped twice');
+        }
     }
 }

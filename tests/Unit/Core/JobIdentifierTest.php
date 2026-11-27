@@ -5,10 +5,14 @@ declare(strict_types=1);
 namespace KaririCode\Queue\Tests\Unit\Core;
 
 use KaririCode\Queue\Core\JobIdentifier;
-use KaririCode\Queue\Exception\JobException;
+use KaririCode\Queue\Exception\InvalidInputException;
+use KaririCode\Queue\Tests\Fixture\FixedEngine;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Random\Randomizer;
 
+#[CoversClass(JobIdentifier::class)]
 final class JobIdentifierTest extends TestCase
 {
     public function testGeneratedIdentifiersAreRfc9562Version7(): void
@@ -53,7 +57,7 @@ final class JobIdentifierTest extends TestCase
     #[DataProvider('invalidIdentifiers')]
     public function testRejectsValuesThatAreNotUuids(string $value): void
     {
-        $this->expectException(JobException::class);
+        $this->expectException(InvalidInputException::class);
         $this->expectExceptionCode(4024);
 
         new JobIdentifier($value);
@@ -76,5 +80,17 @@ final class JobIdentifierTest extends TestCase
 
         self::assertSame((int) floor((float) $time->format('U.u') * 1000), hexdec(str_replace('-', '', substr($id, 0, 13))));
         self::assertSame('7', $id[14], 'version 7');
+    }
+
+    public function testTheRandomBitsSitWhereRfc9562PutsThem(): void
+    {
+        $at = new \DateTimeImmutable('2026-11-27 12:00:00.000+00:00');
+        $odd = JobIdentifier::at($at, new Randomizer(new FixedEngine(["\x01\x23\x45\x67\x89\xab\xcd\xef"])));
+        $even = JobIdentifier::at($at, new Randomizer(new FixedEngine(["\x01\x22\x44\x67\x89\xab\xcd\xef"])));
+
+        // unix_ts_ms | ver 7 + 12 bits of bytes 0-1 | var 10 + 6 bits of byte 2, byte 3 | bytes 4-9;
+        // odd and even random bits show that no version or variant bit leaks into them, nor out
+        self::assertSame('01a21ce0-6e00-7123-8567-89abcdef0123', $odd->value);
+        self::assertSame('01a21ce0-6e00-7122-8467-89abcdef0122', $even->value);
     }
 }

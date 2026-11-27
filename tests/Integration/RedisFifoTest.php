@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace KaririCode\Queue\Tests\Integration;
 
 use KaririCode\Queue\Core\JobEnvelope;
+use KaririCode\Queue\Core\JobIdentifierSequence;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Driver\RedisDriver;
 use KaririCode\Queue\Driver\RedisDriverOptions;
 use KaririCode\Queue\Tests\Fixture\ManualClock;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -17,6 +19,8 @@ use PHPUnit\Framework\TestCase;
  * Redis breaks the score tie by job ID, so the IDs must follow dispatch order
  * (ADR-015). The clock never moves here, unlike the driver's FIFO test.
  */
+#[CoversClass(RedisDriver::class)]
+#[CoversClass(JobIdentifierSequence::class)]
 final class RedisFifoTest extends TestCase
 {
     private \Redis $redis;
@@ -82,7 +86,7 @@ final class RedisFifoTest extends TestCase
     {
         $ids = [];
         while (($envelope = $driver->pop($queueName)) !== null) {
-            $ids[] = (string) $envelope->id;
+            $ids[] = $envelope->id->value;
         }
 
         return $ids;
@@ -94,6 +98,6 @@ final class RedisFifoTest extends TestCase
      */
     private static function ids(array $envelopes): array
     {
-        return array_map(static fn(JobEnvelope $envelope): string => (string) $envelope->id, $envelopes);
+        return array_map(static fn(JobEnvelope $envelope): string => $envelope->id->value, $envelopes);
     }
 }

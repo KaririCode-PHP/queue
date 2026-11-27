@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Conformance;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -13,6 +14,7 @@ use PHPUnit\Framework\TestCase;
  * or @internal type. The example must parse, and every class it imports must
  * exist, so a rename cannot leave a stale example behind.
  */
+#[CoversNothing]
 final class ExampleConformanceTest extends TestCase
 {
     /** @return iterable<string, array{class-string}> */

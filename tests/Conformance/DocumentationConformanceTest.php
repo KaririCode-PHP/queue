@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Conformance;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -16,6 +17,7 @@ use PHPUnit\Framework\TestCase;
  *
  * Criterion C5: a type that an accepted ADR discusses references that ADR.
  */
+#[CoversNothing]
 final class DocumentationConformanceTest extends TestCase
 {
     private const array EFFECTS = [

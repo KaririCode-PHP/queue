@@ -5,14 +5,17 @@ declare(strict_types=1);
 namespace KaririCode\Queue\Tests\Integration;
 
 use KaririCode\EventLoop\LoopDriver;
+use KaririCode\Queue\Core\DispatchedBatch;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobQueue;
-use KaririCode\Queue\Exception\DriverException;
+use KaririCode\Queue\Exception\DriverFailureException;
 use KaririCode\Queue\Integration\PromiseDispatcher;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
+#[CoversClass(PromiseDispatcher::class)]
 final class PromiseDispatcherTest extends TestCase
 {
     public function testResolvesWithTheEnvelopeOnceEnqueued(): void
@@ -44,6 +47,30 @@ final class PromiseDispatcherTest extends TestCase
         });
         $loop->run();
 
-        self::assertInstanceOf(DriverException::class, $caught);
+        self::assertInstanceOf(DriverFailureException::class, $caught);
+    }
+
+    public function testABatchResolvesWithWhatWasDispatched(): void
+    {
+        $loop = new LoopDriver();
+        $driver = new FaultyDriver();
+        $dispatcher = new PromiseDispatcher(new JobQueue($driver), $loop);
+        $failing = new FaultyDriver();
+        $failing->pushError = new \RuntimeException('connection refused');
+        $batch = null;
+        $error = null;
+
+        $dispatcher->dispatchBatch([new SampleJob('a'), new SampleJob('b')])->then(static function (DispatchedBatch $dispatched) use (&$batch): void {
+            $batch = $dispatched;
+        });
+        (new PromiseDispatcher(new JobQueue($failing), $loop))->dispatchBatch([new SampleJob()])->catch(static function (\Throwable $caught) use (&$error): void {
+            $error = $caught;
+        });
+        $loop->run();
+
+        self::assertInstanceOf(DispatchedBatch::class, $batch);
+        self::assertCount(2, $batch->envelopes);
+        self::assertSame(2, $driver->size('default'));
+        self::assertInstanceOf(DriverFailureException::class, $error);
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Conformance;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -13,6 +14,7 @@ use PHPUnit\Framework\TestCase;
  * (monotonic), and draws randomness from Random\Randomizer or random_bytes();
  * wall-clock floats and non-cryptographic generators do not appear.
  */
+#[CoversNothing]
 final class DeterminismConformanceTest extends TestCase
 {
     private const string FORBIDDEN = '/(?<![\w>:$])(microtime|time|date|mt_rand|rand|lcg_value|uniqid)\s*\(/';

@@ -8,10 +8,14 @@ use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobIdentifier;
 use KaririCode\Queue\Exception\MalformedPayloadException;
 use KaririCode\Queue\Serializer\JsonJobSerializer;
+use KaririCode\Queue\Serializer\PhpJobSerializer;
 use KaririCode\Queue\Serializer\SignedJobSerializer;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
+#[CoversClass(JsonJobSerializer::class)]
+#[CoversClass(PhpJobSerializer::class)]
 final class ContextSerializationTest extends TestCase
 {
     private const array HEADERS = [

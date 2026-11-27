@@ -8,11 +8,13 @@ use KaririCode\Contract\Exception\Configuration;
 use KaririCode\Contract\Exception\Runtime;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobIdentifier;
-use KaririCode\Queue\Exception\JobException;
+use KaririCode\Queue\Exception\UnprocessableJobException;
 use KaririCode\Queue\Middleware\RetryMiddleware;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
+#[CoversClass(RetryMiddleware::class)]
 final class RetryMiddlewareTest extends TestCase
 {
     public function testRejectedFailureBecomesPermanentAndKeepsItsCause(): void
@@ -22,9 +24,9 @@ final class RetryMiddlewareTest extends TestCase
 
         try {
             $middleware->process($this->envelope(), static fn() => throw $cause);
-            self::fail('JobException expected');
-        } catch (JobException $exception) {
-            self::assertTrue($exception->isPermanent());
+            self::fail('UnprocessableJobException expected');
+        } catch (UnprocessableJobException $exception) {
+            self::assertSame(4023, $exception->getCode());
             self::assertSame($cause, $exception->getPrevious());
         }
     }
@@ -52,13 +54,13 @@ final class RetryMiddlewareTest extends TestCase
 
     public function testPermanentFailureIsNotWrappedTwice(): void
     {
-        $permanent = JobException::permanentFailure('job-1', new \RuntimeException('bad'));
+        $permanent = UnprocessableJobException::permanentFailure('job-1', new \RuntimeException('bad'));
         $middleware = new RetryMiddleware(static fn(\Throwable $e): bool => false);
 
         try {
             $middleware->process($this->envelope(), static fn() => throw $permanent);
-            self::fail('JobException expected');
-        } catch (JobException $exception) {
+            self::fail('UnprocessableJobException expected');
+        } catch (UnprocessableJobException $exception) {
             self::assertSame($permanent, $exception);
         }
     }
@@ -75,8 +77,8 @@ final class RetryMiddlewareTest extends TestCase
         try {
             (new RetryMiddleware())->process($this->envelope(), static fn() => throw $cause);
             self::fail('Expected a permanent failure.');
-        } catch (JobException $exception) {
-            self::assertTrue($exception->isPermanent());
+        } catch (UnprocessableJobException $exception) {
+            self::assertSame(4023, $exception->getCode());
             self::assertSame($cause, $exception->getPrevious());
         }
     }

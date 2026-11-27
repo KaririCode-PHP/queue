@@ -23,6 +23,6 @@ final class ContextProbeHandler implements JobHandler
     public function handle(Job $job, JobEnvelope $envelope): void
     {
         $this->seen[] = $this->context->find(CurrentTrace::class)?->traceparent;
-        $this->context->store(new \ArrayObject(['tenant' => 'acme']));
+        $this->context->store(\ArrayObject::class, new \ArrayObject(['tenant' => 'acme']));
     }
 }

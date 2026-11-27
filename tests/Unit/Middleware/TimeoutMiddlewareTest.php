@@ -11,9 +11,11 @@ use KaririCode\Queue\Core\JobIdentifier;
 use KaririCode\Queue\Middleware\TimeoutMiddleware;
 use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\RequiresFunction;
 use PHPUnit\Framework\TestCase;
 
+#[CoversClass(TimeoutMiddleware::class)]
 final class TimeoutMiddlewareTest extends TestCase
 {
     use ReadsMetrics;
@@ -68,13 +70,30 @@ final class TimeoutMiddlewareTest extends TestCase
         self::assertSame(1, self::counter($metrics, 'queue.job.timeout_overrun'));
     }
 
+    public function testAnOverrunWithoutMetricsIsNotAnError(): void
+    {
+        $middleware = new TimeoutMiddleware(timeoutSeconds: 0.01);
+        $ran = false;
+
+        $fiber = new \Fiber(function () use ($middleware, &$ran): void {
+            $middleware->process($this->envelope(), static function () use (&$ran): void {
+                usleep(20_000);
+                $ran = true;
+            });
+        });
+        $fiber->start();
+
+        self::assertTrue($ran);
+        self::assertTrue($fiber->isTerminated(), 'finished late, not failed');
+    }
+
     public function testATimeoutExceptionThrownByTheJobIsAFailureNotAnOverrun(): void
     {
         $metrics = new InMemoryMetricsCollector();
         $middleware = new TimeoutMiddleware(timeoutSeconds: 60.0, metrics: $metrics);
         $ownTimeout = null;
 
-        $fiber = new \Fiber(static function () use ($middleware, &$ownTimeout): void {
+        $fiber = new \Fiber(static function () use (&$ownTimeout): void {
             try {
                 (new \KaririCode\AsyncPrimitives\Timeout\TimeoutExecutor(new \KaririCode\AsyncPrimitives\Timeout\TimeoutConfiguration(defaultSeconds: 0.001)))
                     ->execute(static fn() => usleep(20_000));

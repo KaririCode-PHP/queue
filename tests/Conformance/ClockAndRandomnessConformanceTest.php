@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Conformance;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -14,6 +15,7 @@ use PHPUnit\Framework\TestCase;
  * Randomizer, so tests can control both. hrtime() stays allowed: durations,
  * deadlines and timers need a monotonic clock, which PSR-20 does not offer.
  */
+#[CoversNothing]
 final class ClockAndRandomnessConformanceTest extends TestCase
 {
     private const array FORBIDDEN = [

@@ -5,14 +5,20 @@ declare(strict_types=1);
 namespace KaririCode\Queue\Tests\Integration;
 
 use KaririCode\Queue\Contract\QueueDriver;
+use KaririCode\Queue\Core\BatchProgress;
+use KaririCode\Queue\Core\QueueStatus;
 use KaririCode\Queue\Driver\RedisDriver;
 use KaririCode\Queue\Driver\RedisDriverOptions;
 use KaririCode\Queue\Tests\Unit\Driver\QueueInspectorContractTestCase;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * The inspector contract against a real Redis: the Lua scripts, the batch
  * hash in the queue's slot and the dead-letter list.
  */
+#[CoversClass(RedisDriver::class)]
+#[CoversClass(BatchProgress::class)]
+#[CoversClass(QueueStatus::class)]
 final class RedisDriverInspectionTest extends QueueInspectorContractTestCase
 {
     private \Redis $redis;
@@ -66,7 +72,7 @@ final class RedisDriverInspectionTest extends QueueInspectorContractTestCase
     public function testTheDispatchContextSurvivesTheStore(): void
     {
         $storage = new \KaririCode\Queue\Tests\Fixture\InMemoryContextStorage();
-        $storage->store(new \KaririCode\Queue\Tests\Fixture\CurrentTrace('00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01'));
+        $storage->store(\KaririCode\Queue\Tests\Fixture\CurrentTrace::class, new \KaririCode\Queue\Tests\Fixture\CurrentTrace('00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01'));
         $driver = $this->newDriver();
         $queue = new \KaririCode\Queue\Core\JobQueue($driver, telemetry: new \KaririCode\Queue\ValueObject\QueueTelemetry(
             propagator: new \KaririCode\Queue\Tests\Fixture\TraceHeaderPropagator($storage),
@@ -76,7 +82,7 @@ final class RedisDriverInspectionTest extends QueueInspectorContractTestCase
 
         self::assertSame(
             ['traceparent' => '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01'],
-            $driver->find((string) $envelope->queueName, (string) $envelope->id)?->context,
+            $driver->find((string) $envelope->queueName, $envelope->id->value)?->context,
         );
     }
 }

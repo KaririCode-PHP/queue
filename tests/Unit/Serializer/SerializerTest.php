@@ -9,14 +9,22 @@ use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobIdentifier;
 use KaririCode\Queue\Enum\JobPriority;
 use KaririCode\Queue\Enum\JobStatus;
-use KaririCode\Queue\Exception\SerializationException;
+use KaririCode\Queue\Exception\MalformedPayloadException;
+use KaririCode\Queue\Exception\SerializerMisuseException;
 use KaririCode\Queue\Serializer\JsonJobSerializer;
 use KaririCode\Queue\Serializer\PhpJobSerializer;
 use KaririCode\Queue\Serializer\SignedJobSerializer;
+use KaririCode\Queue\Serializer\UnserializeGuard;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
+use KaririCode\Queue\Tests\Fixture\UnencodableJob;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+#[CoversClass(JsonJobSerializer::class)]
+#[CoversClass(PhpJobSerializer::class)]
+#[CoversClass(SignedJobSerializer::class)]
+#[CoversClass(UnserializeGuard::class)]
 final class SerializerTest extends TestCase
 {
     private const string KEY = 'test-key-with-at-least-32-bytes!';
@@ -45,7 +53,7 @@ final class SerializerTest extends TestCase
 
         $decoded = $serializer->deserialize($serializer->serialize($envelope));
 
-        self::assertSame((string) $envelope->id, (string) $decoded->id);
+        self::assertSame($envelope->id->value, $decoded->id->value);
         self::assertEquals($envelope->job, $decoded->job);
         self::assertSame(JobPriority::High, $decoded->priority);
         self::assertSame(JobStatus::Failed, $decoded->status);
@@ -73,18 +81,21 @@ final class SerializerTest extends TestCase
         yield 'invalid base64' => [json_encode(['job_data' => '***'] + $valid, JSON_THROW_ON_ERROR)];
         yield 'corrupt job bytes' => [json_encode(['job_data' => base64_encode('garbage')] + $valid, JSON_THROW_ON_ERROR)];
         yield 'class mismatch' => [json_encode(['job_class' => 'Other\\Job'] + $valid, JSON_THROW_ON_ERROR)];
+        yield 'context not an object' => [json_encode(['context' => 'x'] + $valid, JSON_THROW_ON_ERROR)];
+        yield 'stamps not an object' => [json_encode(['stamps' => 'x'] + $valid, JSON_THROW_ON_ERROR)];
+        yield 'stamp names not strings' => [json_encode(['stamps' => ['first']] + $valid, JSON_THROW_ON_ERROR)];
     }
 
     #[DataProvider('malformedJson')]
-    public function testMalformedJsonPayloadsRaiseSerializationException(string $payload): void
+    public function testMalformedJsonPayloadsRaiseMalformedPayloadException(string $payload): void
     {
-        $this->expectException(SerializationException::class);
+        $this->expectException(MalformedPayloadException::class);
         (new JsonJobSerializer())->deserialize($payload);
     }
 
-    public function testCorruptNativePayloadRaisesSerializationExceptionWithoutWarnings(): void
+    public function testCorruptNativePayloadRaisesMalformedPayloadExceptionWithoutWarnings(): void
     {
-        $this->expectException(SerializationException::class);
+        $this->expectException(MalformedPayloadException::class);
         (new PhpJobSerializer())->deserialize('O:8:"Garbage');
     }
 
@@ -92,7 +103,7 @@ final class SerializerTest extends TestCase
     {
         $payload = (new JsonJobSerializer())->serialize($this->envelope());
 
-        $this->expectException(SerializationException::class);
+        $this->expectException(MalformedPayloadException::class);
         (new JsonJobSerializer(allowedClasses: [\stdClass::class]))->deserialize($payload);
     }
 
@@ -101,7 +112,7 @@ final class SerializerTest extends TestCase
         $signed = new SignedJobSerializer(new PhpJobSerializer(), self::KEY);
         $tampered = substr_replace($signed->serialize($this->envelope()), 'X', -5, 1);
 
-        $this->expectException(SerializationException::class);
+        $this->expectException(MalformedPayloadException::class);
         $this->expectExceptionCode(4042);
         $signed->deserialize($tampered);
     }
@@ -123,15 +134,166 @@ final class SerializerTest extends TestCase
         $signed->deserialize((new PhpJobSerializer())->serialize($this->envelope()));
     }
 
+    /** @return iterable<string, array{JobSerializer}> */
+    public static function encoders(): iterable
+    {
+        yield 'json' => [new JsonJobSerializer()];
+        yield 'php' => [new PhpJobSerializer()];
+    }
+
+    #[DataProvider('encoders')]
+    public function testAJobThatCannotBeEncodedIsReportedWithItsCause(JobSerializer $serializer): void
+    {
+        $envelope = new JobEnvelope(job: new UnencodableJob(), id: JobIdentifier::at(new \DateTimeImmutable()), createdAt: new \DateTimeImmutable());
+
+        try {
+            $serializer->serialize($envelope);
+            self::fail('a closure does not encode');
+        } catch (SerializerMisuseException $e) {
+            self::assertSame(4040, $e->getCode());
+            self::assertStringContainsString($envelope->id->value, $e->getMessage());
+            self::assertInstanceOf(\Exception::class, $e->getPrevious(), 'what PHP reported is chained');
+        }
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function nativePayloadsThatAreNotEnvelopes(): iterable
+    {
+        yield 'empty' => [''];
+        yield 'a job alone' => [serialize(new SampleJob())];
+        yield 'false' => [serialize(false)];
+    }
+
+    #[DataProvider('nativePayloadsThatAreNotEnvelopes')]
+    public function testANativePayloadMustHoldAnEnvelope(string $payload): void
+    {
+        $this->expectException(MalformedPayloadException::class);
+        $this->expectExceptionCode(4041);
+        (new PhpJobSerializer())->deserialize($payload);
+    }
+
+    public function testEveryFieldSurvivesTheJsonRoundTrip(): void
+    {
+        $now = new \DateTimeImmutable('2026-11-27 12:00:00.250+00:00');
+        $envelope = new JobEnvelope(
+            job: new SampleJob('payload'),
+            id: JobIdentifier::at($now),
+            createdAt: $now,
+            priority: JobPriority::High,
+            status: JobStatus::DeadLetter,
+            attempts: 2,
+            maxRetries: 5,
+            delaySeconds: 7,
+            queueName: 'mail',
+            batchId: 'batch-1',
+            processedAt: $now->modify('+1 second'),
+            failedAt: $now->modify('+2 seconds'),
+            failReason: 'boom',
+            stamps: ['path' => 'a/b', 'timeout' => 30],
+            context: ['traceparent' => '00-abc-def-01'],
+        );
+
+        $payload = (new JsonJobSerializer())->serialize($envelope);
+        $copy = (new JsonJobSerializer())->deserialize($payload);
+
+        self::assertStringContainsString('"a/b"', $payload, 'slashes are not escaped');
+        self::assertSame(
+            ['batch-1', '2026-11-27T12:00:01.250+00:00', '2026-11-27T12:00:02.250+00:00', 'boom', ['path' => 'a/b', 'timeout' => 30], ['traceparent' => '00-abc-def-01'], 'mail', 7, 5, 2],
+            [$copy->batchId, $copy->processedAt?->format(\DateTimeInterface::RFC3339_EXTENDED), $copy->failedAt?->format(\DateTimeInterface::RFC3339_EXTENDED), $copy->failReason, $copy->stamps, $copy->context, $copy->queueName, $copy->delaySeconds, $copy->maxRetries, $copy->attempts],
+        );
+    }
+
+    /** @return iterable<string, array{array<string, mixed>, string}> */
+    public static function namedFieldFailures(): iterable
+    {
+        yield 'attempts' => [['attempts' => '2'], "field 'attempts' must be an integer"];
+        yield 'stamps' => [['stamps' => 'x'], "field 'stamps' must be an object"];
+        yield 'context' => [['context' => 'x'], "field 'context' must be an object"];
+    }
+
+    /** @param array<string, mixed> $override */
+    #[DataProvider('namedFieldFailures')]
+    public function testAnInvalidFieldIsNamedInTheMessage(array $override, string $reason): void
+    {
+        $valid = json_decode((new JsonJobSerializer())->serialize($this->envelope()), true, 64, JSON_THROW_ON_ERROR);
+        self::assertIsArray($valid);
+
+        $this->expectException(MalformedPayloadException::class);
+        $this->expectExceptionMessage("The job payload cannot be decoded: {$reason}.");
+        (new JsonJobSerializer())->deserialize(json_encode($override + $valid, JSON_THROW_ON_ERROR));
+    }
+
+    public function testNestingStopsAtTheJsonDepthLimit(): void
+    {
+        $serializer = new JsonJobSerializer();
+        $deepest = $serializer->serialize($this->envelope(stamps: ['deep' => self::nested(61)]));
+        $tooDeep = $serializer->serialize($this->envelope(stamps: ['deep' => self::nested(62)]));
+
+        self::assertSame(self::nested(61), $serializer->deserialize($deepest)->stamp('deep'));
+        $this->expectException(MalformedPayloadException::class);
+        $this->expectExceptionMessage('the payload is not valid JSON');
+        $serializer->deserialize($tooDeep);
+    }
+
+    public function testThePhpAllowListAdmitsEveryListedClass(): void
+    {
+        $serializer = new PhpJobSerializer([\stdClass::class, SampleJob::class]);
+
+        self::assertInstanceOf(SampleJob::class, $serializer->deserialize($serializer->serialize($this->envelope()))->job);
+    }
+
+    public function testASignatureWithNothingAfterItIsRefused(): void
+    {
+        $this->expectException(MalformedPayloadException::class);
+        $this->expectExceptionCode(4042);
+        (new SignedJobSerializer(new JsonJobSerializer(), self::KEY))->deserialize(str_repeat('a', 64));
+    }
+
+    public function testTheGuardTellsAnEncodedFalseFromAFailure(): void
+    {
+        self::assertFalse(UnserializeGuard::unserialize(serialize(false), null));
+
+        $this->expectException(MalformedPayloadException::class);
+        $this->expectExceptionCode(4041);
+        UnserializeGuard::unserialize('', null);
+    }
+
+    public function testTheGuardChainsWhatPhpReported(): void
+    {
+        try {
+            UnserializeGuard::unserialize('O:8:"Garbage', null);
+            self::fail('the payload is corrupt');
+        } catch (MalformedPayloadException $e) {
+            $warning = $e->getPrevious();
+            self::assertInstanceOf(\ErrorException::class, $warning);
+            self::assertSame(0, $warning->getCode());
+            self::assertContains($warning->getSeverity(), [\E_WARNING, \E_NOTICE]);
+            self::assertStringNotContainsString('Garbage', $e->getMessage(), 'payload bytes stay out of the message');
+        }
+    }
+
     public function testShortSigningKeysAreRefused(): void
     {
-        $this->expectException(SerializationException::class);
+        $this->expectException(SerializerMisuseException::class);
         $this->expectExceptionCode(4043);
         new SignedJobSerializer(new JsonJobSerializer(), 'too-short');
     }
 
-    private function envelope(): JobEnvelope
+    /** @param array<string, mixed> $stamps */
+    private function envelope(array $stamps = []): JobEnvelope
     {
-        return new JobEnvelope(job: new SampleJob(), id: JobIdentifier::at(new \DateTimeImmutable()), createdAt: new \DateTimeImmutable());
+        return new JobEnvelope(job: new SampleJob(), id: JobIdentifier::at(new \DateTimeImmutable()), createdAt: new \DateTimeImmutable(), stamps: $stamps);
+    }
+
+    /** @return array<mixed> arrays nested $levels deep */
+    private static function nested(int $levels): array
+    {
+        $value = [];
+
+        for ($level = 1; $level < $levels; ++$level) {
+            $value = [$value];
+        }
+
+        return $value;
     }
 }

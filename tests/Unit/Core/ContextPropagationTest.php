@@ -19,12 +19,15 @@ use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 use KaririCode\Queue\Worker\FiberQueueWorker;
 use KaririCode\Queue\Worker\QueueWorker;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
 /**
  * The dispatching context crosses to where the job runs, and no job's context
  * reaches the next one (ADR-016). Trace IDs are the W3C Trace Context examples.
  */
+#[CoversClass(JobQueue::class)]
+#[CoversClass(QueueTelemetry::class)]
 final class ContextPropagationTest extends TestCase
 {
     private const string TRACE_A = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01';
@@ -51,7 +54,7 @@ final class ContextPropagationTest extends TestCase
 
     public function testDispatchCapturesTheCurrentContext(): void
     {
-        $this->storage->store(new CurrentTrace(self::TRACE_A));
+        $this->storage->store(CurrentTrace::class, new CurrentTrace(self::TRACE_A));
 
         self::assertSame(['traceparent' => self::TRACE_A], $this->queue->dispatch(new SampleJob())->context);
     }
@@ -63,7 +66,7 @@ final class ContextPropagationTest extends TestCase
 
     public function testABatchCarriesTheContextItWasDispatchedIn(): void
     {
-        $this->storage->store(new CurrentTrace(self::TRACE_A));
+        $this->storage->store(CurrentTrace::class, new CurrentTrace(self::TRACE_A));
 
         $batch = $this->queue->dispatchBatch([new SampleJob(), new SampleJob()]);
 
@@ -126,7 +129,7 @@ final class ContextPropagationTest extends TestCase
 
     private function dispatchUnder(string $traceparent): void
     {
-        $this->storage->store(new CurrentTrace($traceparent));
+        $this->storage->store(CurrentTrace::class, new CurrentTrace($traceparent));
         $this->queue->dispatch(new SampleJob());
         $this->storage->clear(); // the dispatching request ends; the worker starts with nothing
     }

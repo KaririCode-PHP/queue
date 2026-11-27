@@ -11,8 +11,10 @@ use KaririCode\Queue\Middleware\DeduplicationMiddleware;
 use KaririCode\Queue\Tests\Fixture\ManualClock;
 use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
+#[CoversClass(DeduplicationMiddleware::class)]
 final class DeduplicationMiddlewareTest extends TestCase
 {
     use ReadsMetrics;
@@ -99,6 +101,38 @@ final class DeduplicationMiddlewareTest extends TestCase
         });
 
         self::assertSame(0, $innerRuns);
+    }
+
+    public function testDistinctJobsWithoutAKeyAreNotDuplicates(): void
+    {
+        $middleware = new DeduplicationMiddleware();
+        $runs = 0;
+
+        foreach ([$this->envelope(), $this->envelope(), $this->envelope()->withStamp('dedup_key', ''), $this->envelope()->withStamp('dedup_key', '')] as $envelope) {
+            $middleware->process($envelope, static function () use (&$runs): void {
+                ++$runs;
+            });
+        }
+
+        self::assertSame(4, $runs, 'without a key, or with an empty one, the job ID is the key');
+    }
+
+    public function testAnEntryExpiresExactlyAtTheTtl(): void
+    {
+        $middleware = new DeduplicationMiddleware(ttlSeconds: 10.0, clock: $clock = new ManualClock('2026-11-27 12:00:00.000000'));
+        $envelope = $this->envelope();
+        $runs = 0;
+        $run = static function () use (&$runs): void {
+            ++$runs;
+        };
+
+        $middleware->process($envelope, $run);
+        $clock->advance(9.999);
+        $middleware->process($envelope, $run);
+        $clock->advance(0.001);
+        $middleware->process($envelope, $run);
+
+        self::assertSame(2, $runs, 'skipped before ten seconds, run again at ten');
     }
 
     private function envelope(): JobEnvelope

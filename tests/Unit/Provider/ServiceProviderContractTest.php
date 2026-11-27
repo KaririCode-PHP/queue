@@ -4,20 +4,32 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Unit\Provider;
 
+use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
+use KaririCode\AsyncPrimitives\Retry\FixedBackoff;
 use KaririCode\Contract\DI\ServiceProvider;
 use KaririCode\Queue\Contract\QueueDriver;
+use KaririCode\Queue\Contract\QueueInspector;
+use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Driver\MemoryDriver;
 use KaririCode\Queue\Provider\QueueServiceProvider;
 use KaririCode\Queue\Tests\Fixture\ArrayContainer;
+use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
+use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
+use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
+use KaririCode\Queue\ValueObject\QueueTelemetry;
 use KaririCode\Queue\Worker\QueueWorker;
 use KaririCode\Queue\Worker\WorkerPool;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
+#[CoversClass(QueueServiceProvider::class)]
 final class ServiceProviderContractTest extends TestCase
 {
+    use ReadsMetrics;
+
     public function testImplementsTheContractProvider(): void
     {
         self::assertInstanceOf(ServiceProvider::class, new QueueServiceProvider());
@@ -59,5 +71,81 @@ final class ServiceProviderContractTest extends TestCase
 
         self::assertNotSame($container->get(QueueWorker::class), $container->get(QueueWorker::class));
         self::assertSame($container->get(WorkerPool::class), $container->get(WorkerPool::class));
+    }
+
+    public function testTheInspectorIsTheQueueDriverAndBootDoesNothing(): void
+    {
+        $container = new ArrayContainer();
+        $driver = new MemoryDriver();
+        $container->instance(QueueDriver::class, $driver);
+        $provider = new QueueServiceProvider();
+        $provider->register($container);
+        $provider->boot();
+
+        self::assertSame(0, $container->resolutions);
+        self::assertSame($driver, $container->get(QueueInspector::class));
+    }
+
+    public function testTheStaticFactoriesBuildWorkersAPoolAndAQueueWithoutLogging(): void
+    {
+        $queue = QueueServiceProvider::create(config: new QueueConfiguration(name: 'mail'));
+        $worker = QueueServiceProvider::createWorker($queue, new QueueConfiguration(name: 'mail'));
+
+        self::assertSame(0, QueueServiceProvider::createPool()->workerCount);
+        self::assertFalse($worker->isRunning());
+        self::assertSame('mail', $queue->dispatch(new SampleJob())->queueName);
+        self::assertSame(1, $queue->driver->size('mail'));
+    }
+
+    public function testTheWorkerRunsTheBoundQueueWithItsHandlers(): void
+    {
+        $container = new ArrayContainer();
+        $container->instance(QueueDriver::class, new MemoryDriver());
+        (new QueueServiceProvider())->register($container);
+        $queue = $container->get(JobQueue::class);
+        self::assertInstanceOf(JobQueue::class, $queue);
+        $handler = new ScriptedHandler();
+        $queue->registerHandler(SampleJob::class, $handler);
+        $queue->dispatch(new SampleJob());
+
+        $worker = $container->get(QueueWorker::class);
+        self::assertInstanceOf(QueueWorker::class, $worker);
+        $worker->run(maxJobs: 1);
+
+        self::assertSame(1, $handler->calls, 'the handler registered on the bound queue ran');
+    }
+
+    public function testCreateKeepsTheTelemetryAndTheBackoffItIsGiven(): void
+    {
+        $metrics = new InMemoryMetricsCollector();
+        $queue = QueueServiceProvider::create(telemetry: new QueueTelemetry(metrics: $metrics), backoff: new FixedBackoff(3000));
+        $queue->registerHandler(SampleJob::class, new ScriptedHandler(failuresBeforeSuccess: 1));
+        $envelope = $queue->dispatch(new SampleJob(), new DispatchOptions(maxRetries: 1));
+
+        $queue->processNext();
+
+        self::assertSame([1, 1], [self::counter($metrics, 'queue.dispatched'), self::counter($metrics, 'queue.job.retried')]);
+        self::assertSame(3, $queue->driver->find('default', $envelope->id->value)?->delaySeconds);
+    }
+
+    public function testCreateClassifiesFailuresAndTimesJobs(): void
+    {
+        $metrics = new InMemoryMetricsCollector();
+        $queue = QueueServiceProvider::create(config: new QueueConfiguration(jobTimeoutSeconds: 0.01), telemetry: new QueueTelemetry(metrics: $metrics));
+        $queue->registerHandler(SampleJob::class, new ScriptedHandler(onHandle: static function (JobEnvelope $envelope): void {
+            if ($envelope->job instanceof SampleJob && $envelope->job->payload === 'bug') {
+                throw new \LogicException('a bug, not an outage');
+            }
+            usleep(20_000);
+        }));
+        $queue->dispatch(new SampleJob('bug'));
+        $queue->dispatch(new SampleJob('slow'));
+
+        $queue->processNext();
+        (new \Fiber(static fn() => $queue->processNext()))->start(); // in a fiber the timeout cannot interrupt: it counts the overrun
+
+        self::assertSame(1, $queue->status()->failed, 'a LogicException is permanent: dead-lettered with retries left');
+        self::assertSame(1, self::counter($metrics, 'queue.job.permanent_failure'));
+        self::assertSame(1, self::counter($metrics, 'queue.job.timeout_overrun'));
     }
 }

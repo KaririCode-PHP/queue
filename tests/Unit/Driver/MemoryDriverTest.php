@@ -9,10 +9,13 @@ use KaririCode\Queue\Core\JobIdentifier;
 use KaririCode\Queue\Driver\MemoryDriver;
 use KaririCode\Queue\Enum\DriverCapability;
 use KaririCode\Queue\Enum\JobPriority;
+use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Tests\Fixture\ManualClock;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
+#[CoversClass(MemoryDriver::class)]
 final class MemoryDriverTest extends TestCase
 {
     public function testHigherPriorityPopsFirstAndFifoWithinAPriority(): void
@@ -92,13 +95,47 @@ final class MemoryDriverTest extends TestCase
         self::assertSame(1, $driver->size('q'));
     }
 
+    public function testADeadLetterKeepsTheReasonItWasFailedWith(): void
+    {
+        $driver = new MemoryDriver();
+        $driver->push('q', $this->envelope('a'));
+        $driver->push('q', $this->envelope('b'));
+        $first = $driver->pop('q');
+        $second = $driver->pop('q');
+        self::assertNotNull($first);
+        self::assertNotNull($second);
+
+        $driver->fail('q', $first, 'boom');
+        $alreadyDead = $second->withFailed('handler missing', new \DateTimeImmutable())->withStatus(JobStatus::DeadLetter);
+        $driver->fail('q', $alreadyDead, 'boom');
+
+        $failed = $driver->failed('q');
+        self::assertCount(2, $failed);
+        self::assertSame($alreadyDead, $failed[0], 'newest first, stored as given');
+        self::assertSame(['handler missing', 'boom'], array_map(static fn(JobEnvelope $dead): ?string => $dead->failReason, $failed));
+        self::assertSame([JobStatus::DeadLetter, JobStatus::DeadLetter], array_map(static fn(JobEnvelope $dead): JobStatus => $dead->status, $failed));
+        self::assertSame(0, $driver->status('q')->processing, 'both reservations settled');
+    }
+
     public function testDeclaresItsCapabilities(): void
     {
         $driver = new MemoryDriver();
+        $supported = array_values(array_filter(DriverCapability::cases(), $driver->supports(...)));
 
-        self::assertTrue($driver->supports(DriverCapability::Priority));
-        self::assertTrue($driver->supports(DriverCapability::DelayedDispatch));
-        self::assertFalse($driver->supports(DriverCapability::BlockingPop));
+        self::assertSame([DriverCapability::Priority, DriverCapability::DelayedDispatch, DriverCapability::AtomicBatch, DriverCapability::DeadLetterQueue, DriverCapability::Acknowledgment], $supported);
+        self::assertSame('memory', $driver->name);
+    }
+
+    public function testADelayEndsOnItsMillisecond(): void
+    {
+        $clock = new ManualClock('2026-11-27 12:00:00.000');
+        $driver = new MemoryDriver($clock);
+        $driver->push('q', $this->envelope('later', delay: 2));
+
+        $clock->advance(1.999);
+        self::assertNull($driver->pop('q'));
+        $clock->advance(0.001);
+        self::assertSame('later', $this->payloadOf($driver->pop('q')));
     }
 
     private function envelope(string $payload, JobPriority $priority = JobPriority::Normal, int $delay = 0): JobEnvelope

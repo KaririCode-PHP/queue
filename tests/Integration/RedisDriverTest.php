@@ -10,16 +10,19 @@ use KaririCode\Queue\Driver\RedisDriver;
 use KaririCode\Queue\Driver\RedisDriverOptions;
 use KaririCode\Queue\Enum\JobPriority;
 use KaririCode\Queue\Enum\JobStatus;
-use KaririCode\Queue\Exception\DriverException;
-use KaririCode\Queue\Exception\SerializationException;
+use KaririCode\Queue\Exception\DriverFailureException;
+use KaririCode\Queue\Exception\MalformedPayloadException;
 use KaririCode\Queue\Tests\Fixture\ManualClock;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\RequiresFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
  * Runs against a real Redis (REDIS_HOST / REDIS_PORT, default 127.0.0.1:6379).
  */
+#[CoversClass(RedisDriver::class)]
+#[CoversClass(RedisDriverOptions::class)]
 final class RedisDriverTest extends TestCase
 {
     private \Redis $redis;
@@ -87,13 +90,14 @@ final class RedisDriverTest extends TestCase
 
         $first = $driver->pop('q');
         self::assertNotNull($first);
-        self::assertNull($driver->pop('q'), 'a reserved job must not be handed out twice');
+        $none = $driver->pop('q');
+        self::assertNull($none, 'a reserved job must not be handed out twice');
 
         $this->clock->advance(1.1);
         $again = $driver->pop('q');
 
-        self::assertSame((string) $first->id, (string) $again?->id);
-        self::assertSame(1, $again?->attempts, 'the crashed delivery counts as a spent attempt');
+        self::assertSame($first->id->value, $again?->id->value);
+        self::assertSame(1, $again->attempts, 'the crashed delivery counts as a spent attempt');
     }
 
     public function testAcknowledgedJobLeavesNoResidue(): void
@@ -119,7 +123,7 @@ final class RedisDriverTest extends TestCase
 
         $driver->push('q', $job->withAttemptIncremented()->withFailed('boom', new \DateTimeImmutable()));
         $retry = $driver->pop('q');
-        self::assertSame((string) $job->id, (string) $retry?->id);
+        self::assertSame($job->id->value, $retry?->id->value);
 
         $driver->acknowledge('q', $job);
         $this->clock->advance(1.1);
@@ -149,12 +153,15 @@ final class RedisDriverTest extends TestCase
 
         try {
             $driver->pop('q');
-            self::fail('DriverException expected');
-        } catch (DriverException $exception) {
-            self::assertInstanceOf(SerializationException::class, $exception->getPrevious());
+            self::fail('DriverFailureException expected');
+        } catch (DriverFailureException $exception) {
+            self::assertInstanceOf(MalformedPayloadException::class, $exception->getPrevious());
         }
 
         self::assertSame(1, $this->redis->lLen($this->prefix . '{q}:poison'));
+        self::assertFalse($this->score('reserved', 'broken'), 'nothing of the poison is left behind');
+        self::assertFalse($this->redis->hGet($this->prefix . '{q}:jobs', 'broken'));
+        self::assertFalse($this->redis->hGet($this->prefix . '{q}:deliveries', 'broken'));
         self::assertSame('healthy', self::payload($driver->pop('q')));
     }
 
@@ -228,7 +235,77 @@ final class RedisDriverTest extends TestCase
         $seen = $this->redis->lRange($this->prefix . 'seen', 0, -1);
         self::assertIsArray($seen);
         self::assertCount($total, $seen);
-        self::assertCount($total, array_unique($seen));
+        self::assertCount($total, array_unique(array_filter($seen, \is_string(...))));
+    }
+
+    public function testAPushLeavesTheJobInExactlyOnePlace(): void
+    {
+        $driver = $this->driver(leaseSeconds: 30);
+        $envelope = $this->envelope('work');
+        $id = $envelope->id->value;
+        $now = (int) $this->clock->now()->format('U') * 1000 + (int) $this->clock->now()->format('v');
+
+        $driver->push('q', $envelope);
+        self::assertNotFalse($this->score('ready', $id));
+        self::assertFalse($this->score('delayed', $id));
+
+        $driver->push('q', $envelope->withDelay(10));
+        self::assertFalse($this->score('ready', $id), 'a delayed push leaves the ready set');
+        self::assertSame((float) ($now + 10_000), $this->score('delayed', $id));
+
+        $driver->push('q', $envelope);
+        self::assertFalse($this->score('delayed', $id), 'a push without delay leaves the delayed set');
+
+        $reserved = $driver->pop('q');
+        self::assertNotNull($reserved);
+        self::assertSame((float) ($now + 30_000), $this->score('reserved', $id), 'the lease, in milliseconds');
+        self::assertSame('1', $this->redis->hGet($this->prefix . '{q}:deliveries', $id));
+
+        $driver->push('q', $reserved->withAttemptIncremented());
+        self::assertFalse($this->score('reserved', $id), 'a retry push ends the reservation');
+        self::assertFalse($this->redis->hGet($this->prefix . '{q}:deliveries', $id), 'and starts the delivery count again');
+    }
+
+    public function testTheFirstDeliveryIsNeverTakenForACrashLoop(): void
+    {
+        $driver = $this->driver(leaseSeconds: 1);
+        $now = new \DateTimeImmutable();
+        $driver->push('q', new JobEnvelope(job: new SampleJob('tired'), id: JobIdentifier::at($now), createdAt: $now, attempts: 4, maxRetries: 3));
+
+        self::assertSame('tired', self::payload($driver->pop('q')), 'redeliveries mark a crash loop, attempts alone do not');
+    }
+
+    public function testARedeliveryWithinTheBudgetRunsAndTheOneAfterIsDeadLettered(): void
+    {
+        $driver = $this->driver(leaseSeconds: 1);
+        $envelope = $this->envelope('flaky', maxRetries: 1);
+        $driver->push('q', $envelope);
+        $first = $driver->pop('q');
+        self::assertNotNull($first);
+        $this->clock->advance(1.1);
+
+        $second = $driver->pop('q');
+        self::assertNotNull($second);
+        self::assertSame([1, 'flaky'], [$second->attempts, self::payload($second)], 'the crashed delivery spent the one retry allowed');
+
+        $this->clock->advance(1.1);
+        self::assertNull($driver->pop('q'));
+        self::assertCount(1, $driver->failed('q'));
+        self::assertFalse($this->score('reserved', $envelope->id->value));
+        self::assertFalse($this->redis->hGet($this->prefix . '{q}:jobs', $envelope->id->value));
+    }
+
+    public function testAMovedJobKeepsItsPlaceWhenItsLeaseExpires(): void
+    {
+        $driver = $this->driver(leaseSeconds: 1);
+        $envelope = $this->envelope('moved');
+        $driver->push('q', $envelope);
+        self::assertTrue($driver->move($envelope->id->value, 'q', 'other'));
+
+        self::assertSame('moved', self::payload($driver->pop('other')));
+        $this->clock->advance(1.1); // the worker died: the lease expires
+
+        self::assertSame('moved', self::payload($driver->pop('other')), 'requeued with the score it was moved with');
     }
 
     private function consumeInChild(): never
@@ -239,11 +316,11 @@ final class RedisDriverTest extends TestCase
             $driver = new RedisDriver($redis, options: new RedisDriverOptions(prefix: $this->prefix), clock: $this->clock);
 
             while (($job = $driver->pop('q')) !== null) {
-                $redis->rPush($this->prefix . 'seen', (string) $job->id);
+                $redis->rPush($this->prefix . 'seen', $job->id->value);
                 $driver->acknowledge('q', $job);
             }
         } finally {
-            posix_kill(getmypid(), \SIGKILL); // skip PHPUnit shutdown handlers in the child
+            posix_kill(posix_getpid(), \SIGKILL); // skip PHPUnit shutdown handlers in the child
         }
 
         exit(0);
@@ -277,6 +354,13 @@ final class RedisDriverTest extends TestCase
         }
 
         return $payloads;
+    }
+
+    private function score(string $set, string $id): float|false
+    {
+        $score = $this->redis->zScore($this->prefix . '{q}:' . $set, $id);
+
+        return \is_float($score) ? $score : false;
     }
 
     private static function payload(?JobEnvelope $envelope): ?string

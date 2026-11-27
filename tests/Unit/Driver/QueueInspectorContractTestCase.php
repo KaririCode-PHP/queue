@@ -10,6 +10,7 @@ use KaririCode\Queue\Core\JobIdentifier;
 use KaririCode\Queue\Enum\JobPriority;
 use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Exception\InvalidConfigurationException;
+use KaririCode\Queue\Tests\Fixture\ReadsContractDefaults;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use PHPUnit\Framework\TestCase;
 
@@ -19,27 +20,53 @@ use PHPUnit\Framework\TestCase;
  */
 abstract class QueueInspectorContractTestCase extends TestCase
 {
+    use ReadsContractDefaults;
+
     abstract protected function newDriver(): QueueDriver;
+
+    public function testOptionalArgumentsKeepTheContractsDefaults(): void
+    {
+        $driver = $this->newDriver();
+
+        self::assertSame(self::optionalArguments(), self::optionalArguments($driver::class));
+        self::assertNull($driver->pop('q'));
+        self::assertSame([], $driver->peek('q'));
+        self::assertSame([], $driver->failed('q'));
+    }
 
     public function testPeekListsWaitingJobsInPopOrderAndLeavesDelayedOnesOut(): void
     {
         $driver = $this->newDriver();
         $low = self::envelope(priority: JobPriority::Low);
+        $normal = self::envelope();
         $high = self::envelope(priority: JobPriority::High);
         $driver->push('q', $low);
+        $driver->push('q', $normal);
         $driver->push('q', $high);
         $driver->push('q', self::envelope(delaySeconds: 60));
 
-        self::assertSame(self::ids([$high, $low]), self::ids($driver->peek('q')));
-        self::assertSame(self::ids([$low]), self::ids($driver->peek('q', limit: 1, offset: 1)));
-        self::assertSame((string) $high->id, (string) $driver->pop('q')?->id, 'peek showed what pop takes');
+        self::assertSame(self::ids([$high, $normal, $low]), self::ids($driver->peek('q')));
+        self::assertSame(self::ids([$normal]), self::ids($driver->peek('q', limit: 1, offset: 1)));
+        self::assertSame(self::ids([$normal, $low]), self::ids($driver->peek('q', limit: 5, offset: 1)));
+        self::assertSame($high->id->value, $driver->pop('q')?->id->value, 'peek showed what pop takes');
     }
 
-    public function testAPageHoldsAtLeastOneJob(): void
+    public function testAPageHoldsAtLeastOneJobAndStartsAtZero(): void
     {
-        $this->expectException(InvalidConfigurationException::class);
+        $driver = $this->newDriver();
 
-        $this->newDriver()->peek('q', limit: 0);
+        foreach ([[0, 0], [1, -1]] as [$limit, $offset]) {
+            try {
+                $driver->peek('q', $limit, $offset);
+                self::fail(sprintf('limit %d, offset %d was accepted', $limit, $offset));
+            } catch (InvalidConfigurationException $e) {
+                self::assertSame(4001, $e->getCode());
+            }
+        }
+
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionCode(4001);
+        $driver->failed('q', 0);
     }
 
     public function testFindSeesWaitingAndInFlightJobsUntilAcknowledged(): void
@@ -48,9 +75,9 @@ abstract class QueueInspectorContractTestCase extends TestCase
         $envelope = self::envelope();
         $driver->push('q', $envelope);
 
-        self::assertSame((string) $envelope->id, (string) $driver->find('q', (string) $envelope->id)?->id);
+        self::assertSame($envelope->id->value, $driver->find('q', $envelope->id->value)?->id->value);
         $driver->acknowledge('q', self::popped($driver));
-        self::assertNull($driver->find('q', (string) $envelope->id));
+        self::assertNull($driver->find('q', $envelope->id->value));
     }
 
     public function testOnlyWaitingJobsCanBeRemoved(): void
@@ -62,10 +89,10 @@ abstract class QueueInspectorContractTestCase extends TestCase
         $waiting = self::envelope();
         $driver->push('q', $waiting);
 
-        self::assertFalse($driver->remove('q', (string) $inFlight->id), 'a job in flight belongs to its worker');
-        self::assertNotNull($driver->find('q', (string) $inFlight->id));
-        self::assertTrue($driver->remove('q', (string) $waiting->id));
-        self::assertFalse($driver->remove('q', (string) $waiting->id), 'already gone');
+        self::assertFalse($driver->remove('q', $inFlight->id->value), 'a job in flight belongs to its worker');
+        self::assertNotNull($driver->find('q', $inFlight->id->value));
+        self::assertTrue($driver->remove('q', $waiting->id->value));
+        self::assertFalse($driver->remove('q', $waiting->id->value), 'already gone');
         self::assertSame(0, $driver->size('q'));
     }
 
@@ -79,51 +106,69 @@ abstract class QueueInspectorContractTestCase extends TestCase
         $driver->push('q', $delayed);
         $driver->pushBatch('q', [$member]);
 
-        self::assertTrue($driver->move((string) $single->id, 'q', 'other'));
-        self::assertTrue($driver->move((string) $delayed->id, 'q', 'other'));
-        self::assertFalse($driver->move((string) $member->id, 'q', 'other'), 'batch progress is counted in its own queue');
+        self::assertTrue($driver->move($single->id->value, 'q', 'other'));
+        self::assertTrue($driver->move($delayed->id->value, 'q', 'other'));
+        self::assertFalse($driver->move($member->id->value, 'q', 'other'), 'batch progress is counted in its own queue');
 
         $moved = $driver->pop('other');
-        self::assertSame((string) $single->id, (string) $moved?->id);
-        self::assertSame('other', $moved?->queueName);
+        self::assertSame($single->id->value, $moved?->id->value);
+        self::assertSame('other', $moved->queueName);
         self::assertNull($driver->pop('other'), 'the moved delayed job is still delayed');
-        self::assertNotNull($driver->find('other', (string) $delayed->id));
+        self::assertNotNull($driver->find('other', $delayed->id->value));
     }
 
     public function testStatusReportsWhatTheStoreHolds(): void
     {
         $driver = $this->newDriver();
-        foreach ([self::envelope(), self::envelope(), self::envelope()] as $envelope) {
+        foreach ([self::envelope(), self::envelope(), self::envelope(), self::envelope(), self::envelope(), self::envelope(delaySeconds: 60)] as $envelope) {
             $driver->push('q', $envelope);
         }
+        $driver->pop('q');
         $driver->pop('q');
         $driver->fail('q', self::popped($driver), 'boom');
 
         $status = $driver->status('q');
 
-        self::assertSame([1, 1, 1], [$status->pending, $status->processing, $status->failed]);
+        // 2 ready and 1 delayed are pending, 2 reserved, 1 dead-lettered: each count is told apart
+        self::assertSame([3, 2, 1, 6], [$status->pending, $status->processing, $status->failed, $status->total]);
+        self::assertFalse($status->isEmpty());
+        self::assertTrue($driver->status('another')->isEmpty());
     }
 
     public function testDeadLettersAreListedNewestFirstAndCanBeRetried(): void
     {
         $driver = $this->newDriver();
-        $older = self::envelope();
-        $newer = self::envelope();
-        $driver->push('q', $older);
-        $driver->push('q', $newer);
-        $driver->pop('q');
-        $driver->pop('q');
-        $driver->fail('q', $older, 'first');
-        $driver->fail('q', $newer, 'second');
+        foreach ([self::envelope(), self::envelope(), self::envelope()] as $envelope) {
+            $driver->push('q', $envelope);
+        }
+        $deadLetters = [];
+        for ($i = 0; $i < 3; ++$i) { // hand-built ids share a millisecond, so pop order is not push order
+            $deadLetters[] = $popped = self::popped($driver);
+            $driver->fail('q', $popped, 'boom');
+        }
+        [$oldest, $middle, $newest] = $deadLetters; // in the order they were dead-lettered
 
-        self::assertSame(self::ids([$newer, $older]), self::ids($driver->failed('q')));
-        self::assertTrue($driver->retryFailed('q', (string) $older->id));
-        self::assertFalse($driver->retryFailed('q', (string) $older->id), 'no longer dead-lettered');
-        self::assertSame(self::ids([$newer]), self::ids($driver->failed('q')));
+        self::assertSame(self::ids([$newest, $middle, $oldest]), self::ids($driver->failed('q')));
+        self::assertSame(self::ids([$newest]), self::ids($driver->failed('q', 1)));
+        self::assertTrue($driver->retryFailed('q', $middle->id->value), 'found between two others, and only it leaves');
+        self::assertFalse($driver->retryFailed('q', $middle->id->value), 'no longer dead-lettered');
+        self::assertSame(self::ids([$newest, $oldest]), self::ids($driver->failed('q')));
+        self::assertTrue($driver->retryFailed('q', $newest->id->value), 'the newest one too');
+        self::assertSame(self::ids([$oldest]), self::ids($driver->failed('q')));
 
         $retried = self::popped($driver);
-        self::assertSame((string) $older->id, (string) $retried->id);
+        self::assertSame($middle->id->value, $retried->id->value, 'back in line in the order retried');
         self::assertSame([0, JobStatus::Pending, null], [$retried->attempts, $retried->status, $retried->failReason]);
+    }
+
+    public function testFailingKeepsTheReasonTheEnvelopeAlreadyCarries(): void
+    {
+        $driver = $this->newDriver();
+        $driver->push('q', self::envelope());
+
+        $driver->fail('q', self::popped($driver)->withFailed('the first reason', new \DateTimeImmutable()), 'the second reason');
+
+        self::assertSame('the first reason', $driver->failed('q')[0]->failReason ?? null);
     }
 
     public function testBatchProgressCountsEachJobOnce(): void
@@ -140,7 +185,7 @@ abstract class QueueInspectorContractTestCase extends TestCase
         $driver->fail('q', self::popped($driver), 'boom');
         $waiting = $driver->peek('q');
         self::assertCount(1, $waiting);
-        self::assertTrue($driver->remove('q', (string) $waiting[0]->id));
+        self::assertTrue($driver->remove('q', $waiting[0]->id->value));
         $driver->push('q', $retry->withAttemptIncremented()); // back in line for a retry: still pending
 
         $progress = $driver->batch('q', 'b-1');
@@ -158,9 +203,10 @@ abstract class QueueInspectorContractTestCase extends TestCase
         $member = self::envelope(batchId: 'b-2');
         $driver->pushBatch('q', [$member]);
         $driver->fail('q', self::popped($driver), 'boom');
-        self::assertTrue($driver->batch('q', 'b-2')?->finished);
+        $dead = $driver->batch('q', 'b-2');
+        self::assertTrue($dead?->finished);
 
-        $driver->retryFailed('q', (string) $member->id);
+        $driver->retryFailed('q', $member->id->value);
 
         $progress = $driver->batch('q', 'b-2');
         self::assertSame([0, 1, false], [$progress?->failed, $progress?->pending, $progress?->finished]);
@@ -192,6 +238,6 @@ abstract class QueueInspectorContractTestCase extends TestCase
      */
     private static function ids(array $envelopes): array
     {
-        return array_map(static fn(JobEnvelope $envelope): string => (string) $envelope->id, $envelopes);
+        return array_map(static fn(JobEnvelope $envelope): string => $envelope->id->value, $envelopes);
     }
 }

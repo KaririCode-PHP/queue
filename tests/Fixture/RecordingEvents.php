@@ -31,7 +31,7 @@ final class RecordingEvents implements WorkerEventHandler
 
     public function onJobRetried(JobEnvelope $envelope, int $delaySeconds): void
     {
-        $this->record('retried');
+        $this->record("retried:{$delaySeconds}");
     }
 
     public function onWorkerStarted(string $workerId, string $queueName): void

@@ -4,17 +4,19 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Integration;
 
-use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\EventLoop\Cancellation\CancellationSource;
-use KaririCode\Queue\Contract\Stoppable;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Integration\CancellationBridge;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
+use KaririCode\Queue\Tests\Fixture\StopCounter;
+use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\Worker\QueueWorker;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
+#[CoversClass(CancellationBridge::class)]
 final class CancellationBridgeTest extends TestCase
 {
     public function testAlreadyCancelledTokenStopsImmediately(): void
@@ -59,20 +61,8 @@ final class CancellationBridgeTest extends TestCase
         self::assertSame(1, $driver->size('default'));
     }
 
-    private function spy(): Stoppable
+    private function spy(): StopCounter
     {
-        return new class implements Stoppable {
-            public int $stops = 0;
-
-            public function stop(): void
-            {
-                ++$this->stops;
-            }
-
-            public function isRunning(): bool
-            {
-                return $this->stops === 0;
-            }
-        };
+        return new StopCounter();
     }
 }

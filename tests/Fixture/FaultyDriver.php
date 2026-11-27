@@ -28,6 +28,9 @@ final class FaultyDriver implements QueueDriver
     /** @var list<JobEnvelope> */
     public array $deadLettered = [];
 
+    /** @var list<string> the reason given with each dead letter */
+    public array $deadLetterReasons = [];
+
     public readonly MemoryDriver $inner;
 
     public function __construct(?MemoryDriver $inner = null)
@@ -77,7 +80,7 @@ final class FaultyDriver implements QueueDriver
             throw new \RuntimeException('acknowledgement lost');
         }
 
-        $this->acknowledged[] = (string) $envelope->id;
+        $this->acknowledged[] = $envelope->id->value;
         $this->inner->acknowledge($queueName, $envelope);
     }
 
@@ -88,6 +91,7 @@ final class FaultyDriver implements QueueDriver
         }
 
         $this->deadLettered[] = $envelope;
+        $this->deadLetterReasons[] = $reason;
         $this->inner->fail($queueName, $envelope, $reason);
     }
 

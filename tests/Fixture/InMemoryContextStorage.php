@@ -21,9 +21,9 @@ final class InMemoryContextStorage implements ContextStorage
     }
 
     #[\Override]
-    public function store(object $value): void
+    public function store(string $type, object $value): void
     {
-        $this->values[$value::class] = $value;
+        $this->values[$type] = $value;
     }
 
     #[\Override]

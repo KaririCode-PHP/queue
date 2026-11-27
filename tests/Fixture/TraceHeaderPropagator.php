@@ -26,7 +26,7 @@ final readonly class TraceHeaderPropagator implements ContextPropagator
     public function restore(array $headers): void
     {
         if (isset($headers['traceparent'])) {
-            $this->context->store(new CurrentTrace($headers['traceparent']));
+            $this->context->store(CurrentTrace::class, new CurrentTrace($headers['traceparent']));
         }
     }
 }

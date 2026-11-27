@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Conformance;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -13,6 +14,7 @@ use PHPUnit\Framework\TestCase;
  * private(set) instead). Methods that a built-in PHP interface requires, such
  * as getIterator(), are exempt.
  */
+#[CoversNothing]
 final class NamingConformanceTest extends TestCase
 {
     /** @return iterable<string, array{class-string}> */

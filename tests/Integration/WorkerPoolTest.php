@@ -4,19 +4,23 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Integration;
 
-use KaririCode\Queue\ValueObject\QueueConfiguration;
-use KaririCode\Queue\ValueObject\DispatchOptions;
+use KaririCode\AsyncPrimitives\Process\SignalHandler;
 use KaririCode\EventLoop\LoopDriver;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Integration\EventLoopWorker;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
+use KaririCode\Queue\ValueObject\DispatchOptions;
+use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\Worker\GracefulShutdown;
 use KaririCode\Queue\Worker\WorkerPool;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\RequiresFunction;
 use PHPUnit\Framework\TestCase;
 
+#[CoversClass(WorkerPool::class)]
+#[CoversClass(GracefulShutdown::class)]
 final class WorkerPoolTest extends TestCase
 {
     public function testEventLoopWorkersOfSeveralQueuesShareOneLoopAndStopTogether(): void
@@ -62,9 +66,34 @@ final class WorkerPoolTest extends TestCase
         $pool->registerSignalHandlers();
 
         try {
-            posix_kill(getmypid(), \SIGTERM);
+            posix_kill(posix_getpid(), \SIGTERM);
             pcntl_signal_dispatch();
 
+            self::assertSame(0, $pool->runningCount);
+        } finally {
+            pcntl_signal(\SIGTERM, \SIG_DFL);
+        }
+    }
+
+    #[RequiresFunction('posix_kill')]
+    #[RequiresFunction('pcntl_signal')]
+    public function testTheShutdownGivenIsTheOneRegistered(): void
+    {
+        $calls = [];
+        $handler = (new SignalHandler())->on(\SIGTERM, static function () use (&$calls): void {
+            $calls[] = 'the application';
+        });
+        $pool = new WorkerPool(new GracefulShutdown($handler));
+        $worker = new EventLoopWorker(new LoopDriver(), new JobQueue(new FaultyDriver()), new QueueConfiguration(workerMinSleepMs: 50.0));
+        $pool->attach($worker);
+        $worker->start();
+        $pool->registerSignalHandlers();
+
+        try {
+            posix_kill(posix_getpid(), \SIGTERM);
+            pcntl_signal_dispatch();
+
+            self::assertSame(['the application'], $calls, 'the pool listened through the given handler');
             self::assertSame(0, $pool->runningCount);
         } finally {
             pcntl_signal(\SIGTERM, \SIG_DFL);

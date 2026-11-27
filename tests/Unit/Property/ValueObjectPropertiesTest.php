@@ -8,14 +8,17 @@ use Eris\Generators;
 use Eris\TestTrait;
 use KaririCode\Queue\Core\BatchProgress;
 use KaririCode\Queue\Core\JobEnvelope;
-use KaririCode\Queue\Core\JobIdentifierSequence;
 use KaririCode\Queue\Core\JobIdentifier;
+use KaririCode\Queue\Core\JobIdentifierSequence;
 use KaririCode\Queue\Driver\RedisDriverOptions;
 use KaririCode\Queue\Enum\JobStatus;
-use KaririCode\Queue\Exception\QueueException;
+use KaririCode\Queue\Exception\InvalidConfigurationException;
+use KaririCode\Queue\Exception\InvalidInputException;
+use KaririCode\Queue\Exception\MalformedPayloadException;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -25,6 +28,11 @@ use PHPUnit\Framework\TestCase;
  * inputs; a failure is shrunk to the smallest counterexample, and ERIS_SEED
  * reproduces a run.
  */
+#[CoversClass(JobIdentifier::class)]
+#[CoversClass(JobIdentifierSequence::class)]
+#[CoversClass(BatchProgress::class)]
+#[CoversClass(QueueConfiguration::class)]
+#[CoversClass(DispatchOptions::class)]
 final class ValueObjectPropertiesTest extends TestCase
 {
     use TestTrait;
@@ -124,9 +132,10 @@ final class ValueObjectPropertiesTest extends TestCase
                 $latest = PHP_INT_MIN;
                 $previous = '';
                 foreach ($steps as $step) {
-                    $ms += (int) $step; // the clock may stand still or step back
+                    self::assertIsInt($step);
+                    $ms += $step; // the clock may stand still or step back
                     $latest = max($latest, $ms);
-                    $id = (string) $sequence->next(self::instant($ms));
+                    $id = $sequence->next(self::instant($ms))->value;
 
                     self::assertLessThan(0, strcmp($previous, $id), 'each ID sorts after the one before');
                     self::assertSame(\sprintf('%012x', $latest), str_replace('-', '', substr($id, 0, 13)), 'stamped with the latest millisecond');
@@ -146,7 +155,7 @@ final class ValueObjectPropertiesTest extends TestCase
             $build();
 
             return true;
-        } catch (QueueException) {
+        } catch (InvalidConfigurationException|InvalidInputException|MalformedPayloadException) {
             return false;
         }
     }

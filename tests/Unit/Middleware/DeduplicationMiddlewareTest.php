@@ -1,0 +1,108 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KaririCode\Queue\Tests\Unit\Middleware;
+
+use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
+use KaririCode\Queue\Core\JobEnvelope;
+use KaririCode\Queue\Core\JobIdentifier;
+use KaririCode\Queue\Middleware\DeduplicationMiddleware;
+use KaririCode\Queue\Tests\Fixture\ManualClock;
+use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
+use KaririCode\Queue\Tests\Fixture\SampleJob;
+use PHPUnit\Framework\TestCase;
+
+final class DeduplicationMiddlewareTest extends TestCase
+{
+    use ReadsMetrics;
+
+    public function testFailedAttemptDoesNotBlockTheRetryOfTheSameJob(): void
+    {
+        $middleware = new DeduplicationMiddleware();
+        $envelope = $this->envelope();
+        $runs = 0;
+
+        try {
+            $middleware->process($envelope, static function () use (&$runs): void {
+                ++$runs;
+
+                throw new \RuntimeException('transient');
+            });
+        } catch (\RuntimeException) {
+        }
+
+        $middleware->process($envelope, static function () use (&$runs): void {
+            ++$runs;
+        });
+
+        self::assertSame(2, $runs);
+    }
+
+    public function testCompletedJobIsSkippedWithinTheTtl(): void
+    {
+        $metrics = new InMemoryMetricsCollector();
+        $middleware = new DeduplicationMiddleware(metrics: $metrics);
+        $envelope = $this->envelope();
+        $runs = 0;
+        $job = static function () use (&$runs): void {
+            ++$runs;
+        };
+
+        $middleware->process($envelope, $job);
+        $middleware->process($envelope, $job);
+
+        self::assertSame(1, $runs);
+        self::assertSame(1, self::counter($metrics, 'queue.job.deduplicated'));
+    }
+
+    public function testDedupKeyCollapsesLogicalDuplicates(): void
+    {
+        $middleware = new DeduplicationMiddleware();
+        $runs = 0;
+        $job = static function () use (&$runs): void {
+            ++$runs;
+        };
+
+        $middleware->process($this->envelope()->withStamp('dedup_key', 'welcome:42'), $job);
+        $middleware->process($this->envelope()->withStamp('dedup_key', 'welcome:42'), $job);
+
+        self::assertSame(1, $runs);
+    }
+
+    public function testEntriesExpireAfterTheTtl(): void
+    {
+        $middleware = new DeduplicationMiddleware(ttlSeconds: 0.05, clock: $clock = new ManualClock());
+        $envelope = $this->envelope();
+        $runs = 0;
+        $job = static function () use (&$runs): void {
+            ++$runs;
+        };
+
+        $middleware->process($envelope, $job);
+        $clock->advance(0.08);
+        $middleware->process($envelope, $job);
+
+        self::assertSame(2, $runs);
+    }
+
+    public function testDuplicateArrivingWhileTheOriginalRunsIsSkipped(): void
+    {
+        $middleware = new DeduplicationMiddleware();
+        $envelope = $this->envelope();
+        $innerRuns = 0;
+
+        $middleware->process($envelope, static function (JobEnvelope $running) use ($middleware, &$innerRuns): void {
+            $middleware->process($running, static function () use (&$innerRuns): void {
+                ++$innerRuns;
+            });
+        });
+
+        self::assertSame(0, $innerRuns);
+    }
+
+    private function envelope(): JobEnvelope
+    {
+        return new JobEnvelope(job: new SampleJob(), id: JobIdentifier::at(new \DateTimeImmutable()), createdAt: new \DateTimeImmutable());
+    }
+}

@@ -1,0 +1,73 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KaririCode\Queue\Tests\Integration;
+
+use KaririCode\Queue\ValueObject\QueueConfiguration;
+use KaririCode\Queue\ValueObject\DispatchOptions;
+use KaririCode\EventLoop\LoopDriver;
+use KaririCode\Queue\Core\JobQueue;
+use KaririCode\Queue\Integration\EventLoopWorker;
+use KaririCode\Queue\Tests\Fixture\FaultyDriver;
+use KaririCode\Queue\Tests\Fixture\SampleJob;
+use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
+use KaririCode\Queue\Worker\GracefulShutdown;
+use KaririCode\Queue\Worker\WorkerPool;
+use PHPUnit\Framework\Attributes\RequiresFunction;
+use PHPUnit\Framework\TestCase;
+
+final class WorkerPoolTest extends TestCase
+{
+    public function testEventLoopWorkersOfSeveralQueuesShareOneLoopAndStopTogether(): void
+    {
+        $loop = new LoopDriver();
+        $pool = new WorkerPool();
+        $handled = 0;
+        $manager = new JobQueue(new FaultyDriver());
+        $manager->registerHandler(SampleJob::class, new ScriptedHandler(onHandle: static function () use ($pool, &$handled): void {
+            if (++$handled === 2) {
+                $pool->stopAll();
+            }
+        }));
+        $manager->dispatch(new SampleJob(), new DispatchOptions(queue: 'mail'));
+        $manager->dispatch(new SampleJob(), new DispatchOptions(queue: 'reports'));
+
+        foreach (['mail', 'reports'] as $queue) {
+            $worker = new EventLoopWorker($loop, $manager, new QueueConfiguration(name: $queue, workerMinSleepMs: 1.0));
+            $pool->attach($worker);
+            $worker->start();
+        }
+
+        $guard = $loop->delay(5.0, static fn() => $loop->stop());
+        $loop->unreference($guard);
+        $loop->run();
+
+        self::assertSame(2, $handled);
+        self::assertSame(2, $pool->workerCount);
+        self::assertSame(0, $pool->runningCount);
+        self::assertSame(2, $pool->totalProcessed);
+        self::assertCount(2, array_unique($pool->workerIds));
+    }
+
+    #[RequiresFunction('posix_kill')]
+    #[RequiresFunction('pcntl_signal')]
+    public function testTerminationSignalStopsEveryWorker(): void
+    {
+        $pool = new WorkerPool(new GracefulShutdown());
+        $loop = new LoopDriver();
+        $worker = new EventLoopWorker($loop, new JobQueue(new FaultyDriver()), new QueueConfiguration(workerMinSleepMs: 50.0));
+        $pool->attach($worker);
+        $worker->start();
+        $pool->registerSignalHandlers();
+
+        try {
+            posix_kill(getmypid(), \SIGTERM);
+            pcntl_signal_dispatch();
+
+            self::assertSame(0, $pool->runningCount);
+        } finally {
+            pcntl_signal(\SIGTERM, \SIG_DFL);
+        }
+    }
+}

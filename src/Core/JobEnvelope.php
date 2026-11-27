@@ -1,0 +1,271 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KaririCode\Queue\Core;
+
+use KaririCode\Queue\Contract\Job;
+use KaririCode\Queue\Enum\JobPriority;
+use KaririCode\Queue\Enum\JobStatus;
+
+/**
+ * Immutable envelope wrapping a Job with dispatch metadata.
+ *
+ * The envelope travels through the entire lifecycle: dispatch →
+ * serialize → driver → deserialize → middleware → handler.
+ * Immutability guarantees audit trail integrity (ARFA 1.3 P1).
+ *
+ * withX() methods return new instances — the original is never
+ * mutated. This design prevents race conditions in concurrent
+ * worker scenarios and enables safe middleware chaining.
+ *
+ * References: ADR-004 (Middleware Pipeline over Stamp/Trait Patterns);
+ * ADR-006 (Worker Resilience to Driver Faults); ADR-011 (Complexity Budgets
+ * and Parameter Objects), ADR-016 (Context Propagation Through the Envelope).
+ *
+ * Example:
+ *
+ *     use KaririCode\Queue\Core\JobEnvelope;
+ *     use KaririCode\Queue\Core\JobIdentifier;
+ *
+ *     $now = $clock->now();
+ *     $envelope = new JobEnvelope(job: new SendInvoice(42), id: JobIdentifier::at($now), createdAt: $now, maxRetries: 5);
+ *     $next = $envelope->withAttemptIncremented(); // a new envelope; $envelope is unchanged
+ *
+ * @since 4.0.0
+ */
+final readonly class JobEnvelope
+{
+    public function __construct(
+        public Job $job,
+        public JobIdentifier $id,
+        public \DateTimeImmutable $createdAt,
+        public JobPriority $priority = JobPriority::Normal,
+        public JobStatus $status = JobStatus::Pending,
+        public int $attempts = 0,
+        public int $maxRetries = 3,
+        public int $delaySeconds = 0,
+        public ?string $queueName = null,
+        public ?string $batchId = null,
+        public ?\DateTimeImmutable $processedAt = null,
+        public ?\DateTimeImmutable $failedAt = null,
+        public ?string $failReason = null,
+
+        /** @var array<string, mixed> Custom stamps for middleware */
+        public array $stamps = [],
+        /** @var array<string, string> Headers that carry the dispatching context, such as the trace (ADR-016) */
+        public array $context = [],
+    ) {}
+
+    // ── Immutable Transformers ───────────────────────────────────────────
+
+    public function withStatus(JobStatus $status): self
+    {
+        return new self(
+            job: $this->job,
+            id: $this->id,
+            priority: $this->priority,
+            status: $status,
+            attempts: $this->attempts,
+            maxRetries: $this->maxRetries,
+            delaySeconds: $this->delaySeconds,
+            queueName: $this->queueName,
+            batchId: $this->batchId,
+            createdAt: $this->createdAt,
+            processedAt: $this->processedAt,
+            failedAt: $this->failedAt,
+            failReason: $this->failReason,
+            stamps: $this->stamps,
+            context: $this->context,
+        );
+    }
+
+    /**
+     * A copy ready to run again after dead-lettering: pending, with no
+     * attempts, failure, delay or processing time recorded.
+     */
+    public function withFailureCleared(): self
+    {
+        return new self(
+            job: $this->job,
+            id: $this->id,
+            createdAt: $this->createdAt,
+            priority: $this->priority,
+            status: JobStatus::Pending,
+            maxRetries: $this->maxRetries,
+            queueName: $this->queueName,
+            batchId: $this->batchId,
+            stamps: $this->stamps,
+            context: $this->context,
+        );
+    }
+
+    public function withAttemptIncremented(): self
+    {
+        return new self(
+            job: $this->job,
+            id: $this->id,
+            priority: $this->priority,
+            status: $this->status,
+            attempts: $this->attempts + 1,
+            maxRetries: $this->maxRetries,
+            delaySeconds: $this->delaySeconds,
+            queueName: $this->queueName,
+            batchId: $this->batchId,
+            createdAt: $this->createdAt,
+            processedAt: $this->processedAt,
+            failedAt: $this->failedAt,
+            failReason: $this->failReason,
+            stamps: $this->stamps,
+            context: $this->context,
+        );
+    }
+
+    public function withProcessedAt(\DateTimeImmutable $at): self
+    {
+        return new self(
+            job: $this->job,
+            id: $this->id,
+            priority: $this->priority,
+            status: JobStatus::Completed,
+            attempts: $this->attempts,
+            maxRetries: $this->maxRetries,
+            delaySeconds: $this->delaySeconds,
+            queueName: $this->queueName,
+            batchId: $this->batchId,
+            createdAt: $this->createdAt,
+            processedAt: $at,
+            failedAt: $this->failedAt,
+            failReason: $this->failReason,
+            stamps: $this->stamps,
+            context: $this->context,
+        );
+    }
+
+    public function withFailed(string $reason, \DateTimeImmutable $at): self
+    {
+        return new self(
+            job: $this->job,
+            id: $this->id,
+            priority: $this->priority,
+            status: JobStatus::Failed,
+            attempts: $this->attempts,
+            maxRetries: $this->maxRetries,
+            delaySeconds: $this->delaySeconds,
+            queueName: $this->queueName,
+            batchId: $this->batchId,
+            createdAt: $this->createdAt,
+            processedAt: $this->processedAt,
+            failedAt: $at,
+            failReason: $reason,
+            stamps: $this->stamps,
+            context: $this->context,
+        );
+    }
+
+    public function withDelay(int $seconds): self
+    {
+        return new self(
+            job: $this->job,
+            id: $this->id,
+            priority: $this->priority,
+            status: $this->status,
+            attempts: $this->attempts,
+            maxRetries: $this->maxRetries,
+            delaySeconds: $seconds,
+            queueName: $this->queueName,
+            batchId: $this->batchId,
+            createdAt: $this->createdAt,
+            processedAt: $this->processedAt,
+            failedAt: $this->failedAt,
+            failReason: $this->failReason,
+            stamps: $this->stamps,
+            context: $this->context,
+        );
+    }
+
+    public function withPriority(JobPriority $priority): self
+    {
+        return new self(
+            job: $this->job,
+            id: $this->id,
+            priority: $priority,
+            status: $this->status,
+            attempts: $this->attempts,
+            maxRetries: $this->maxRetries,
+            delaySeconds: $this->delaySeconds,
+            queueName: $this->queueName,
+            batchId: $this->batchId,
+            createdAt: $this->createdAt,
+            processedAt: $this->processedAt,
+            failedAt: $this->failedAt,
+            failReason: $this->failReason,
+            stamps: $this->stamps,
+            context: $this->context,
+        );
+    }
+
+    public function withStamp(string $key, mixed $value): self
+    {
+        return new self(
+            job: $this->job,
+            id: $this->id,
+            priority: $this->priority,
+            status: $this->status,
+            attempts: $this->attempts,
+            maxRetries: $this->maxRetries,
+            delaySeconds: $this->delaySeconds,
+            queueName: $this->queueName,
+            batchId: $this->batchId,
+            createdAt: $this->createdAt,
+            processedAt: $this->processedAt,
+            failedAt: $this->failedAt,
+            failReason: $this->failReason,
+            stamps: [...$this->stamps, $key => $value],
+        );
+    }
+
+    public function withQueue(string $queueName): self
+    {
+        return new self(
+            job: $this->job,
+            id: $this->id,
+            priority: $this->priority,
+            status: $this->status,
+            attempts: $this->attempts,
+            maxRetries: $this->maxRetries,
+            delaySeconds: $this->delaySeconds,
+            queueName: $queueName,
+            batchId: $this->batchId,
+            createdAt: $this->createdAt,
+            processedAt: $this->processedAt,
+            failedAt: $this->failedAt,
+            failReason: $this->failReason,
+            stamps: $this->stamps,
+            context: $this->context,
+        );
+    }
+
+    // ── Query Methods ────────────────────────────────────────────────────
+
+    public function canRetry(): bool
+    {
+        // attempts counts the failed run itself: maxRetries = 3 → 4 runs in total
+        return $this->status->allowsRetry() && $this->attempts <= $this->maxRetries;
+    }
+
+    public function isDelayed(): bool
+    {
+        return $this->delaySeconds > 0;
+    }
+
+    public function hasStamp(string $key): bool
+    {
+        return array_key_exists($key, $this->stamps);
+    }
+
+    public function stamp(string $key, mixed $default = null): mixed
+    {
+        return $this->stamps[$key] ?? $default;
+    }
+}

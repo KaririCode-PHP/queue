@@ -1,0 +1,121 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KaririCode\Queue\Tests\Unit\Driver;
+
+use KaririCode\Queue\Core\JobEnvelope;
+use KaririCode\Queue\Core\JobIdentifier;
+use KaririCode\Queue\Driver\MemoryDriver;
+use KaririCode\Queue\Enum\DriverCapability;
+use KaririCode\Queue\Enum\JobPriority;
+use KaririCode\Queue\Tests\Fixture\ManualClock;
+use KaririCode\Queue\Tests\Fixture\SampleJob;
+use PHPUnit\Framework\TestCase;
+
+final class MemoryDriverTest extends TestCase
+{
+    public function testHigherPriorityPopsFirstAndFifoWithinAPriority(): void
+    {
+        $driver = new MemoryDriver();
+        $driver->push('q', $this->envelope('first-normal'));
+        $driver->push('q', $this->envelope('high', JobPriority::High));
+        $driver->push('q', $this->envelope('second-normal'));
+
+        self::assertSame('high', $this->payloadOf($driver->pop('q')));
+        self::assertSame('first-normal', $this->payloadOf($driver->pop('q')));
+        self::assertSame('second-normal', $this->payloadOf($driver->pop('q')));
+        self::assertNull($driver->pop('q'));
+    }
+
+    public function testDelayIsMeasuredFromPushTimeNotFromCreation(): void
+    {
+        $driver = new MemoryDriver();
+        $driver->push('q', new JobEnvelope(
+            job: new SampleJob('retry'),
+            id: JobIdentifier::at(new \DateTimeImmutable()),
+            delaySeconds: 60,
+            createdAt: new \DateTimeImmutable('-1 hour'),
+        ));
+
+        self::assertNull($driver->pop('q'), 'a job re-enqueued with a 60s backoff must wait 60s');
+        self::assertSame(1, $driver->size('q'));
+    }
+
+    public function testDelayedJobBecomesAvailableAfterItsDelay(): void
+    {
+        $clock = new ManualClock();
+        $driver = new MemoryDriver($clock);
+        $driver->push('q', $this->envelope('later', delay: 1));
+
+        self::assertNull($driver->pop('q'));
+        $clock->advance(1.1);
+        self::assertSame('later', $this->payloadOf($driver->pop('q')));
+    }
+
+    public function testFlushClearsPendingAndDelayedJobs(): void
+    {
+        $driver = new MemoryDriver();
+        $driver->push('q', $this->envelope('now'));
+        $driver->push('q', $this->envelope('later', delay: 3600));
+
+        self::assertSame(2, $driver->flush('q'));
+        self::assertSame(0, $driver->size('q'));
+        self::assertNull($driver->pop('q'));
+    }
+
+    public function testRetryGoesBehindJobsAlreadyWaiting(): void
+    {
+        $driver = new MemoryDriver();
+        $driver->push('q', $this->envelope('a'));
+        $driver->push('q', $this->envelope('b'));
+
+        $first = $driver->pop('q');
+        self::assertNotNull($first);
+        $driver->push('q', $first->withAttemptIncremented()->withFailed('boom', new \DateTimeImmutable()));
+
+        self::assertSame('b', $this->payloadOf($driver->pop('q')));
+        self::assertSame('a', $this->payloadOf($driver->pop('q')));
+    }
+
+    public function testRetryPushReleasesTheReservation(): void
+    {
+        $driver = new MemoryDriver();
+        $driver->push('q', $this->envelope('a'));
+        $job = $driver->pop('q');
+        self::assertNotNull($job);
+        self::assertSame(1, $driver->status('q')->processing);
+
+        $driver->push('q', $job->withAttemptIncremented()->withFailed('boom', new \DateTimeImmutable()));
+
+        self::assertSame(0, $driver->status('q')->processing);
+        self::assertSame(1, $driver->size('q'));
+    }
+
+    public function testDeclaresItsCapabilities(): void
+    {
+        $driver = new MemoryDriver();
+
+        self::assertTrue($driver->supports(DriverCapability::Priority));
+        self::assertTrue($driver->supports(DriverCapability::DelayedDispatch));
+        self::assertFalse($driver->supports(DriverCapability::BlockingPop));
+    }
+
+    private function envelope(string $payload, JobPriority $priority = JobPriority::Normal, int $delay = 0): JobEnvelope
+    {
+        return new JobEnvelope(
+            job: new SampleJob($payload),
+            id: JobIdentifier::at(new \DateTimeImmutable()),
+            createdAt: new \DateTimeImmutable(),
+            priority: $priority,
+            delaySeconds: $delay,
+        );
+    }
+
+    private function payloadOf(?JobEnvelope $envelope): ?string
+    {
+        $job = $envelope?->job;
+
+        return $job instanceof SampleJob ? $job->payload : null;
+    }
+}

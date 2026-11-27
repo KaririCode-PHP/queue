@@ -1,0 +1,444 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KaririCode\Queue\Core;
+
+use KaririCode\AsyncPrimitives\Contract\BackoffStrategy;
+use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
+use KaririCode\AsyncPrimitives\Retry\ExponentialBackoff;
+use KaririCode\Contract\Context\ContextStorage;
+use KaririCode\Queue\Contract\ContextPropagator;
+use KaririCode\Queue\Contract\Job;
+use KaririCode\Queue\Contract\JobHandler;
+use KaririCode\Queue\Contract\JobMiddleware;
+use KaririCode\Queue\Contract\QueueDriver;
+use KaririCode\Queue\Contract\WorkerEventHandler;
+use KaririCode\Queue\Enum\JobStatus;
+use KaririCode\Queue\Exception\DriverException;
+use KaririCode\Queue\Exception\JobException;
+use KaririCode\Queue\ValueObject\DispatchOptions;
+use KaririCode\Queue\ValueObject\QueueConfiguration;
+use KaririCode\Queue\ValueObject\QueueTelemetry;
+
+/**
+ * Central orchestrator for job dispatching and processing.
+ *
+ * Coordinates the full lifecycle: dispatch → push → pop → middleware
+ * pipeline → handler → acknowledge, retry or dead-letter.
+ *
+ * Failure-handling guarantees (ADR-006, ADR-008):
+ *   - processNext() and processEnvelope() never throw for backend
+ *     faults. Pop, acknowledge, re-enqueue and dead-letter errors are
+ *     recorded as queue.driver.* metrics and the worker keeps running.
+ *   - A handler failure is retried with the BackoffStrategy delay while
+ *     attempts <= maxRetries (total attempts = maxRetries + 1), then the
+ *     job is dead-lettered.
+ *   - Permanent failures (JobException::isPermanent()) skip retries.
+ *   - A job whose handler succeeded is never re-run because its
+ *     acknowledgement failed; any redelivery follows the driver's own
+ *     at-least-once semantics.
+ *
+ * Priority, retry budget and default queue come from QueueConfiguration
+ * unless dispatch() overrides them.
+ *
+ * Retry delays delegate to AsyncPrimitives' BackoffStrategy (ADR-002).
+ * Cross-cutting behaviour lives in the middleware chain (ADR-004).
+ *
+ * Preconditions: register a handler for each job class before a worker meets
+ * it — a job without one fails with UnprocessableJobException (4020).
+ * Middleware run in the order added, the first one outermost. Configure both
+ * at boot, before workers start.
+ *
+ * Thread-safety: handlers and middleware are only read while jobs run, so
+ * the fibers of a FiberQueueWorker share one JobQueue safely; changing them
+ * during processing is not supported.
+ *
+ * Side effects: dispatch() writes jobs through the driver; processNext()
+ * reserves one, runs its handler through the middleware, then acknowledges
+ * it, requeues it with backoff or dead-letters it. Metrics and lifecycle
+ * callbacks are emitted fail-open. processEnvelope() makes the job's dispatch
+ * context current through the ContextPropagator, and clearContext() clears
+ * the ContextStorage.
+ *
+ * References: ADR-003 (Optional Ecosystem Bridges via suggest); ADR-011
+ * (Complexity Budgets and Parameter Objects); ADR-012 (Contract Exception
+ * Families and Service Provider); ADR-013 (The Driver Owns the Clock), ADR-014 (Inspection and Batch Progress in the Driver), ADR-015 (Monotonic Identifiers), ADR-016 (Context Propagation Through the Envelope).
+ *
+ * Example:
+ *
+ *     use KaririCode\Queue\Core\JobQueue;
+ *     use KaririCode\Queue\Driver\MemoryDriver;
+ *     use KaririCode\Queue\ValueObject\DispatchOptions;
+ *
+ *     $queue = new JobQueue(new MemoryDriver());
+ *     $queue->registerHandler(SendInvoice::class, new SendInvoiceHandler());
+ *     $queue->dispatch(new SendInvoice(42), new DispatchOptions(queue: 'billing', maxRetries: 5));
+ *     $result = $queue->processNext('billing'); // one job through the middleware and its handler
+ *
+ * @since 4.0.0
+ */
+final class JobQueue
+{
+    private string $defaultQueue = 'default';
+
+    /** @var array<class-string<Job>, JobHandler> */
+    private array $handlers = [];
+
+    /** @var list<JobMiddleware> */
+    private array $middleware = [];
+
+    private readonly BackoffStrategy $backoff;
+    private readonly QueueConfiguration $config;
+    private readonly ?MetricsCollector $metrics;
+    private readonly ?WorkerEventHandler $events;
+
+    private readonly ?ContextPropagator $propagator;
+
+    private readonly ?ContextStorage $context;
+
+    /** Dispatch order survives a millisecond: Redis breaks score ties by ID (ADR-015). */
+    private readonly JobIdentifierSequence $identifiers;
+
+    public function __construct(
+        public readonly QueueDriver $driver,
+        ?QueueConfiguration $config = null,
+        ?QueueTelemetry $telemetry = null,
+        ?BackoffStrategy $backoff = null,
+    ) {
+        $this->identifiers = new JobIdentifierSequence();
+        $this->config = $config ?? new QueueConfiguration();
+        $this->metrics = $telemetry?->metrics;
+        $this->events = $telemetry?->events;
+        $this->propagator = $telemetry?->propagator;
+        $this->context = $telemetry?->context;
+        $this->backoff = $backoff ?? new ExponentialBackoff();
+        $this->defaultQueue = $this->config->name;
+    }
+
+    // ── Configuration ────────────────────────────────────────────────────
+
+    public function setDefaultQueue(string $name): void
+    {
+        $this->defaultQueue = $name;
+    }
+
+    /**
+     * @param class-string<Job> $jobClass
+     */
+    public function registerHandler(string $jobClass, JobHandler $handler): void
+    {
+        $this->handlers[$jobClass] = $handler;
+    }
+
+    /**
+     * Append a middleware; the first one added is the outermost wrapper.
+     */
+    public function addMiddleware(JobMiddleware $middleware): void
+    {
+        $this->middleware[] = $middleware;
+    }
+
+    // ── Dispatch ─────────────────────────────────────────────────────────
+
+    public function dispatch(Job $job, ?DispatchOptions $options = null): JobEnvelope
+    {
+        $now = $this->driver->clock->now();
+        $queue = $options->queue ?? $this->defaultQueue;
+        $envelope = new JobEnvelope(
+            job: $job,
+            id: $this->identifiers->next($now),
+            createdAt: $now,
+            priority: $options->priority ?? $this->config->defaultPriority,
+            maxRetries: $options->maxRetries ?? $this->config->defaultMaxRetries,
+            delaySeconds: $options === null ? 0 : $options->delaySeconds,
+            queueName: $queue,
+            context: $this->propagator?->capture() ?? [],
+        );
+
+        $start = (int) hrtime(true);
+
+        try {
+            $this->driver->push($queue, $envelope);
+        } catch (\Throwable $throwable) {
+            throw $throwable instanceof DriverException
+                ? $throwable
+                : DriverException::pushFailed($queue, $throwable);
+        }
+
+        $this->metrics?->recordLatency('queue.dispatch.duration', self::elapsedMs($start));
+        $this->metrics?->increment('queue.dispatched');
+        $this->emit(static fn(WorkerEventHandler $events) => $events->onJobDispatched($envelope));
+
+        return $envelope;
+    }
+
+    /**
+     * Dispatch several jobs sharing one batch ID and the same options.
+     *
+     * Atomic only when the driver supports DriverCapability::AtomicBatch.
+     *
+     * @param list<Job> $jobs
+     */
+    public function dispatchBatch(array $jobs, ?DispatchOptions $options = null): DispatchedBatch
+    {
+        $now = $this->driver->clock->now();
+        $queue = $options->queue ?? $this->defaultQueue;
+        $batchId = $this->identifiers->next($now)->value;
+        $context = $this->propagator?->capture() ?? [];
+        $envelopes = [];
+
+        foreach ($jobs as $job) {
+            $envelopes[] = new JobEnvelope(
+                job: $job,
+                id: $this->identifiers->next($now),
+                createdAt: $now,
+                priority: $options->priority ?? $this->config->defaultPriority,
+                maxRetries: $options->maxRetries ?? $this->config->defaultMaxRetries,
+                delaySeconds: $options === null ? 0 : $options->delaySeconds,
+                queueName: $queue,
+                batchId: $batchId,
+                context: $context,
+            );
+        }
+
+        try {
+            $this->driver->pushBatch($queue, $envelopes);
+        } catch (\Throwable $throwable) {
+            throw $throwable instanceof DriverException
+                ? $throwable
+                : DriverException::pushFailed($queue, $throwable);
+        }
+
+        $this->metrics?->increment('queue.batch_dispatched');
+        $this->metrics?->gauge('queue.batch_size', count($envelopes));
+
+        foreach ($envelopes as $envelope) {
+            $this->emit(static fn(WorkerEventHandler $events) => $events->onJobDispatched($envelope));
+        }
+
+        return new DispatchedBatch(id: $batchId, queue: $queue, envelopes: $envelopes);
+    }
+
+    // ── Processing ───────────────────────────────────────────────────────
+
+    /**
+     * Pop and process a single job through the middleware pipeline.
+     *
+     * @return JobResult|null Null when no job is available (or the pop failed)
+     */
+    public function processNext(?string $queueName = null): ?JobResult
+    {
+        $queue = $queueName ?? $this->defaultQueue;
+        $envelope = $this->tryPop($queue);
+
+        if ($envelope === null) {
+            return null;
+        }
+
+        return $this->processEnvelope($queue, $envelope);
+    }
+
+    /**
+     * Pop the next envelope, returning null on driver failure.
+     *
+     * Driver-level errors (connection loss, transient backend faults) are
+     * recorded and surfaced as "no work available", so long-running
+     * workers back off and retry instead of crashing (ADR-006). Returns
+     * the raw envelope for callers that manage their own processing
+     * lifecycle (e.g. FiberQueueWorker spawning fibers).
+     */
+    public function tryPop(?string $queueName = null): ?JobEnvelope
+    {
+        $queue = $queueName ?? $this->defaultQueue;
+
+        try {
+            return $this->driver->pop($queue);
+        } catch (\Throwable) {
+            $this->metrics?->increment('queue.driver.pop_error');
+
+            return null;
+        }
+    }
+
+    /**
+     * Execute an envelope through the middleware + handler chain.
+     */
+    public function processEnvelope(string $queueName, JobEnvelope $envelope): JobResult
+    {
+        $this->propagator?->restore($envelope->context);
+
+        $processing = $envelope
+            ->withStatus(JobStatus::Processing)
+            ->withAttemptIncremented();
+
+        $start = (int) hrtime(true);
+
+        try {
+            $this->executeMiddlewareChain($processing);
+        } catch (\Throwable $throwable) {
+            return $this->handleFailure($queueName, $processing, $throwable, self::elapsedMs($start));
+        }
+
+        $durationMs = self::elapsedMs($start);
+
+        $this->acknowledge($queueName, $processing);
+        $this->metrics?->recordLatency('queue.job.duration', $durationMs);
+        $this->metrics?->increment('queue.job.completed');
+        $this->emit(static fn(WorkerEventHandler $events) => $events->onJobProcessed($processing, $durationMs));
+
+        return JobResult::success($durationMs);
+    }
+
+    // ── Query ────────────────────────────────────────────────────────────
+
+    /**
+     * End a job's context scope: clear the ContextStorage, when one was given,
+     * so nothing a job stored (trace, tenant, identity) reaches the next one.
+     * Workers call it after every job; code that runs a job inline keeps the
+     * job's context, since the request around it owns the scope.
+     */
+    public function clearContext(): void
+    {
+        $this->context?->clear();
+    }
+
+    public function status(?string $queueName = null): QueueStatus
+    {
+        return $this->driver->status($queueName ?? $this->defaultQueue);
+    }
+
+    /**
+     * Progress of a batch from dispatchBatch(), or null when the store has no
+     * record of it: never dispatched, or expired.
+     */
+    public function batch(string $batchId, ?string $queueName = null): ?BatchProgress
+    {
+        return $this->driver->batch($queueName ?? $this->defaultQueue, $batchId);
+    }
+
+    // ── Pipeline ─────────────────────────────────────────────────────────
+
+    private function executeMiddlewareChain(JobEnvelope $envelope): void
+    {
+        $handler = $this->resolveHandler($envelope->job);
+
+        $chain = static function (JobEnvelope $env) use ($handler): void {
+            $handler->handle($env->job, $env);
+        };
+
+        foreach (array_reverse($this->middleware) as $middleware) {
+            $next = $chain;
+            $chain = static fn(JobEnvelope $env) => $middleware->process($env, $next);
+        }
+
+        $chain($envelope);
+    }
+
+    private function resolveHandler(Job $job): JobHandler
+    {
+        return $this->handlers[$job::class]
+            ?? throw JobException::handlerNotFound($job::class);
+    }
+
+    // ── Failure Handling ─────────────────────────────────────────────────
+
+    private function handleFailure(
+        string $queueName,
+        JobEnvelope $envelope,
+        \Throwable $throwable,
+        float $durationMs,
+    ): JobResult {
+        $permanent = $throwable instanceof JobException && $throwable->isPermanent();
+        $failed = $envelope->withFailed(self::failureReason($throwable), $this->driver->clock->now());
+
+        $this->metrics?->recordLatency('queue.job.duration', $durationMs);
+        $this->metrics?->increment('queue.job.failed');
+        $this->emit(static fn(WorkerEventHandler $events) => $events->onJobFailed($failed, $throwable));
+
+        if ($permanent) {
+            $this->metrics?->increment('queue.job.permanent_failure');
+            $this->moveToDeadLetter($queueName, $failed);
+        } elseif ($failed->canRetry()) {
+            $this->scheduleRetry($queueName, $failed);
+        } else {
+            $this->moveToDeadLetter($queueName, $failed);
+        }
+
+        return JobResult::failure($durationMs, $throwable);
+    }
+
+    private function scheduleRetry(string $queueName, JobEnvelope $failed): void
+    {
+        $delaySeconds = (int) ceil($this->backoff->calculateDelay($failed->attempts) / 1000);
+
+        $retrying = $failed
+            ->withStatus(JobStatus::Retrying)
+            ->withDelay($delaySeconds);
+
+        try {
+            $this->driver->push($queueName, $retrying);
+            $this->metrics?->increment('queue.job.retried');
+            $this->emit(static fn(WorkerEventHandler $events) => $events->onJobRetried($retrying, $delaySeconds));
+        } catch (\Throwable) {
+            $this->metrics?->increment('queue.driver.push_error');
+            $this->moveToDeadLetter($queueName, $failed);
+        }
+    }
+
+    private function moveToDeadLetter(string $queueName, JobEnvelope $envelope): void
+    {
+        $deadLetter = $envelope->withStatus(JobStatus::DeadLetter);
+
+        try {
+            $this->driver->fail($queueName, $deadLetter, $deadLetter->failReason ?? 'unknown');
+            $this->metrics?->increment('queue.job.dead_letter');
+        } catch (\Throwable) {
+            $this->metrics?->increment('queue.driver.dead_letter_error');
+        }
+    }
+
+    private function acknowledge(string $queueName, JobEnvelope $envelope): void
+    {
+        try {
+            $this->driver->acknowledge($queueName, $envelope);
+        } catch (\Throwable) {
+            $this->metrics?->increment('queue.driver.ack_error');
+        }
+    }
+
+    /**
+     * Deliver a lifecycle callback; listener failures never reach the job.
+     *
+     * @param \Closure(WorkerEventHandler): void $callback
+     */
+    private function emit(\Closure $callback): void
+    {
+        if ($this->events === null) {
+            return;
+        }
+
+        try {
+            $callback($this->events);
+        } catch (\Throwable) {
+            $this->metrics?->increment('queue.events.listener_error');
+        }
+    }
+
+    /**
+     * Keep the root cause as the recorded reason for classified failures.
+     */
+    private static function failureReason(\Throwable $throwable): string
+    {
+        $cause = $throwable instanceof JobException && $throwable->isPermanent()
+            ? $throwable->getPrevious()
+            : null;
+
+        return ($cause ?? $throwable)->getMessage();
+    }
+
+    private static function elapsedMs(int $start): float
+    {
+        return ((int) hrtime(true) - $start) / 1_000_000;
+    }
+}

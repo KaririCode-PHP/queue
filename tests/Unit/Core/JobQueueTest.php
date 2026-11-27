@@ -1,0 +1,275 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KaririCode\Queue\Tests\Unit\Core;
+
+use KaririCode\Queue\ValueObject\QueueTelemetry;
+use KaririCode\Queue\ValueObject\DispatchOptions;
+use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
+use KaririCode\Queue\Contract\JobMiddleware;
+use KaririCode\Queue\Core\JobEnvelope;
+use KaririCode\Queue\Core\JobQueue;
+use KaririCode\Queue\Enum\JobStatus;
+use KaririCode\Queue\ValueObject\QueueConfiguration;
+use KaririCode\Queue\Enum\JobPriority;
+use KaririCode\Queue\Exception\DriverException;
+use KaririCode\Queue\Middleware\RetryMiddleware;
+use KaririCode\Queue\Tests\Fixture\FaultyDriver;
+use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
+use KaririCode\Queue\Tests\Fixture\RecordingEvents;
+use KaririCode\Queue\Tests\Fixture\SampleJob;
+use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
+use KaririCode\Queue\Tests\Fixture\ZeroBackoff;
+use PHPUnit\Framework\TestCase;
+
+final class JobQueueTest extends TestCase
+{
+    use ReadsMetrics;
+
+    private FaultyDriver $driver;
+    private InMemoryMetricsCollector $metrics;
+    private JobQueue $manager;
+
+    protected function setUp(): void
+    {
+        $this->driver = new FaultyDriver();
+        $this->metrics = new InMemoryMetricsCollector();
+        $this->manager = new JobQueue($this->driver, telemetry: new QueueTelemetry(metrics: $this->metrics), backoff: new ZeroBackoff());
+    }
+
+    public function testDispatchEnqueuesAPendingEnvelopeOnTheDefaultQueue(): void
+    {
+        $envelope = $this->manager->dispatch(new SampleJob());
+
+        self::assertSame(JobStatus::Pending, $envelope->status);
+        self::assertSame('default', $envelope->queueName);
+        self::assertSame(1, $this->driver->size('default'));
+    }
+
+    public function testProcessNextReturnsNullWhenTheQueueIsEmpty(): void
+    {
+        self::assertNull($this->manager->processNext());
+    }
+
+    public function testSuccessfulJobIsAcknowledged(): void
+    {
+        $handler = $this->handler();
+        $this->manager->dispatch(new SampleJob());
+
+        $result = $this->manager->processNext();
+
+        self::assertTrue($result?->success);
+        self::assertSame(1, $handler->calls);
+        self::assertCount(1, $this->driver->acknowledged);
+        self::assertSame(1, self::counter($this->metrics, 'queue.job.completed'));
+    }
+
+    public function testFailingJobRunsMaxRetriesPlusOneTimesThenDeadLetters(): void
+    {
+        $handler = $this->handler(failures: PHP_INT_MAX);
+        $this->manager->dispatch(new SampleJob(), new DispatchOptions(maxRetries: 2));
+
+        $this->drain();
+
+        self::assertSame(3, $handler->calls);
+        self::assertCount(1, $this->driver->deadLettered);
+        self::assertSame('boom #3', $this->driver->deadLettered[0]->failReason);
+        self::assertSame(JobStatus::DeadLetter, $this->driver->deadLettered[0]->status);
+        self::assertSame(2, self::counter($this->metrics, 'queue.job.retried'));
+    }
+
+    public function testPermanentFailureSkipsRetriesAndKeepsTheRootCause(): void
+    {
+        $handler = $this->handler(failures: PHP_INT_MAX);
+        $this->manager->addMiddleware(new RetryMiddleware(static fn(\Throwable $e): bool => false));
+        $this->manager->dispatch(new SampleJob(), new DispatchOptions(maxRetries: 5));
+
+        $this->drain();
+
+        self::assertSame(1, $handler->calls);
+        self::assertCount(1, $this->driver->deadLettered);
+        self::assertSame('boom #1', $this->driver->deadLettered[0]->failReason);
+        self::assertSame(1, self::counter($this->metrics, 'queue.job.permanent_failure'));
+    }
+
+    public function testMissingHandlerGoesStraightToDeadLetter(): void
+    {
+        $this->manager->dispatch(new SampleJob(), new DispatchOptions(maxRetries: 5));
+
+        $result = $this->manager->processNext();
+
+        self::assertFalse($result?->success);
+        self::assertSame(0, $this->driver->size('default'));
+        self::assertCount(1, $this->driver->deadLettered);
+    }
+
+    public function testPopFailureIsReportedAsNoWorkInsteadOfThrowing(): void
+    {
+        $handler = $this->handler();
+        $this->manager->dispatch(new SampleJob());
+        $this->driver->popFailures = 1;
+
+        self::assertNull($this->manager->processNext());
+        self::assertSame(1, self::counter($this->metrics, 'queue.driver.pop_error'));
+        self::assertTrue($this->manager->processNext()?->success);
+        self::assertSame(1, $handler->calls);
+    }
+
+    public function testAcknowledgementFailureNeverRerunsASuccessfulJob(): void
+    {
+        $handler = $this->handler();
+        $this->manager->dispatch(new SampleJob());
+        $this->driver->failAcknowledge = true;
+
+        $result = $this->manager->processNext();
+
+        self::assertTrue($result?->success);
+        self::assertSame(1, $handler->calls);
+        self::assertSame(0, $this->driver->size('default'));
+        self::assertSame(1, self::counter($this->metrics, 'queue.driver.ack_error'));
+    }
+
+    public function testDeadLetterFailureDoesNotEscapeProcessNext(): void
+    {
+        $this->handler(failures: PHP_INT_MAX);
+        $this->manager->dispatch(new SampleJob(), new DispatchOptions(maxRetries: 0));
+        $this->driver->failDeadLetter = true;
+
+        $result = $this->manager->processNext();
+
+        self::assertFalse($result?->success);
+        self::assertSame(1, self::counter($this->metrics, 'queue.driver.dead_letter_error'));
+    }
+
+    public function testRetryPushFailureFallsBackToDeadLetter(): void
+    {
+        $this->handler(failures: PHP_INT_MAX);
+        $this->manager->dispatch(new SampleJob(), new DispatchOptions(maxRetries: 3));
+        $this->driver->pushError = new \RuntimeException('backend unavailable');
+
+        $this->manager->processNext();
+
+        self::assertSame(1, self::counter($this->metrics, 'queue.driver.push_error'));
+        self::assertCount(1, $this->driver->deadLettered);
+    }
+
+    public function testFirstMiddlewareAddedIsTheOutermost(): void
+    {
+        $trace = [];
+        $this->handler(onHandle: static function () use (&$trace): void {
+            $trace[] = 'handler';
+        });
+        $this->manager->addMiddleware($this->tracer('a', $trace));
+        $this->manager->addMiddleware($this->tracer('b', $trace));
+        $this->manager->dispatch(new SampleJob());
+
+        $this->manager->processNext();
+
+        self::assertSame(['a:before', 'b:before', 'handler', 'b:after', 'a:after'], $trace);
+    }
+
+    public function testDispatchWrapsForeignDriverErrors(): void
+    {
+        $this->driver->pushError = new \RuntimeException('connection refused');
+
+        $this->expectException(DriverException::class);
+        $this->manager->dispatch(new SampleJob());
+    }
+
+    public function testDispatchDoesNotWrapDriverExceptionsTwice(): void
+    {
+        $original = DriverException::pushFailed('default', new \RuntimeException('down'));
+        $this->driver->pushError = $original;
+
+        try {
+            $this->manager->dispatch(new SampleJob());
+            self::fail('DriverException expected');
+        } catch (DriverException $caught) {
+            self::assertSame($original, $caught);
+        }
+    }
+
+    public function testLifecycleEventsFollowTheJob(): void
+    {
+        $events = new RecordingEvents();
+        $manager = new JobQueue($this->driver, telemetry: new QueueTelemetry(metrics: $this->metrics, events: $events), backoff: new ZeroBackoff());
+        $manager->registerHandler(SampleJob::class, new ScriptedHandler(failuresBeforeSuccess: 1));
+        $manager->dispatch(new SampleJob(), new DispatchOptions(maxRetries: 1));
+
+        while ($manager->processNext() !== null) {
+        }
+
+        self::assertSame(['dispatched', 'failed', 'retried', 'processed'], $events->calls);
+    }
+
+    public function testFailingListenerNeverAffectsTheJob(): void
+    {
+        $manager = new JobQueue($this->driver, telemetry: new QueueTelemetry(metrics: $this->metrics, events: new RecordingEvents(explode: true)), backoff: new ZeroBackoff());
+        $manager->registerHandler(SampleJob::class, new ScriptedHandler());
+        $manager->dispatch(new SampleJob());
+
+        self::assertTrue($manager->processNext()?->success);
+        self::assertSame(2, self::counter($this->metrics, 'queue.events.listener_error'));
+        self::assertSame(0, $this->driver->size('default'));
+    }
+
+    public function testDispatchUsesTheConfiguredDefaults(): void
+    {
+        $manager = new JobQueue($this->driver, config: new QueueConfiguration(
+            name: 'mail',
+            defaultPriority: JobPriority::High,
+            defaultMaxRetries: 7,
+        ));
+
+        $envelope = $manager->dispatch(new SampleJob());
+
+        self::assertSame('mail', $envelope->queueName);
+        self::assertSame(JobPriority::High, $envelope->priority);
+        self::assertSame(7, $envelope->maxRetries);
+        self::assertSame(1, $this->driver->size('mail'));
+    }
+
+    public function testExplicitArgumentsOverrideTheConfiguredDefaults(): void
+    {
+        $manager = new JobQueue($this->driver, config: new QueueConfiguration(defaultPriority: JobPriority::High, defaultMaxRetries: 7));
+
+        $envelope = $manager->dispatch(new SampleJob(), new DispatchOptions(queue: 'reports', priority: JobPriority::Low, maxRetries: 0));
+
+        self::assertSame('reports', $envelope->queueName);
+        self::assertSame(JobPriority::Low, $envelope->priority);
+        self::assertSame(0, $envelope->maxRetries);
+    }
+
+    private function handler(int $failures = 0, ?\Closure $onHandle = null): ScriptedHandler
+    {
+        $handler = new ScriptedHandler($failures, $onHandle);
+        $this->manager->registerHandler(SampleJob::class, $handler);
+
+        return $handler;
+    }
+
+    private function drain(): void
+    {
+        for ($guard = 0; $guard < 100 && $this->manager->processNext() !== null; ++$guard) {
+        }
+    }
+
+    /**
+     * @param list<string> $trace
+     */
+    private function tracer(string $name, array &$trace): JobMiddleware
+    {
+        return new class ($name, $trace) implements JobMiddleware {
+            /** @param list<string> $trace */
+            public function __construct(private readonly string $name, private array &$trace) {}
+
+            public function process(JobEnvelope $envelope, callable $next): void
+            {
+                $this->trace[] = "{$this->name}:before";
+                $next($envelope);
+                $this->trace[] = "{$this->name}:after";
+            }
+        };
+    }
+}

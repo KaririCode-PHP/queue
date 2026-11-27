@@ -1,0 +1,148 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KaririCode\Queue\Provider;
+
+use KaririCode\AsyncPrimitives\Contract\BackoffStrategy;
+use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
+use KaririCode\AsyncPrimitives\Retry\ExponentialBackoff;
+use KaririCode\Contract\DI\BindableContainer;
+use KaririCode\Contract\DI\ServiceProvider;
+use KaririCode\Queue\Contract\QueueDriver;
+use KaririCode\Queue\Contract\QueueInspector;
+use KaririCode\Queue\Core\JobQueue;
+use KaririCode\Queue\Driver\MemoryDriver;
+use KaririCode\Queue\Middleware\LoggingMiddleware;
+use KaririCode\Queue\Middleware\RetryMiddleware;
+use KaririCode\Queue\Middleware\TimeoutMiddleware;
+use KaririCode\Queue\ValueObject\QueueConfiguration;
+use KaririCode\Queue\ValueObject\QueueTelemetry;
+use KaririCode\Queue\Worker\QueueWorker;
+use KaririCode\Queue\Worker\WorkerPool;
+
+/**
+ * Factory for bootstrapping the queue subsystem.
+ *
+ * Provides sensible defaults for quick setup while allowing
+ * full customization via constructor parameters.
+ *
+ * References: ADR-004 (Middleware Pipeline over Stamp/Trait Patterns);
+ * ADR-011 (Complexity Budgets and Parameter Objects); ADR-012 (Contract
+ * Exception Families and Service Provider).
+ *
+ * Example:
+ *
+ *     use KaririCode\Queue\Provider\QueueServiceProvider;
+ *     use KaririCode\Queue\ValueObject\QueueConfiguration;
+ *
+ *     $queue = QueueServiceProvider::create(driver: $driver); // without a container
+ *
+ *     (new QueueServiceProvider(new QueueConfiguration(name: 'mail')))->register($container); // with one
+ *
+ * @since 4.0.0
+ */
+final class QueueServiceProvider implements ServiceProvider
+{
+    public function __construct(
+        private readonly QueueConfiguration $config = new QueueConfiguration(),
+    ) {}
+
+    /**
+     * Binds the configuration, a JobQueue singleton with the default
+     * middleware, a QueueWorker factory and a WorkerPool singleton. The
+     * driver, telemetry and backoff are taken from the container when bound
+     * (QueueDriver, QueueTelemetry, BackoffStrategy) and default otherwise.
+     * Only binds: nothing is resolved until the services are requested.
+     */
+    #[\Override]
+    public function register(BindableContainer $container): void
+    {
+        $container->instance(QueueConfiguration::class, $this->config);
+        $container->bind(
+            JobQueue::class,
+            static fn(BindableContainer $c): JobQueue => self::create(
+                self::find($c, QueueDriver::class),
+                self::find($c, QueueConfiguration::class),
+                self::find($c, QueueTelemetry::class),
+                self::find($c, BackoffStrategy::class),
+            ),
+            singleton: true,
+        );
+        $container->bind(
+            QueueWorker::class,
+            static fn(BindableContainer $c): QueueWorker => new QueueWorker(
+                self::find($c, JobQueue::class) ?? self::create(),
+                self::find($c, QueueConfiguration::class),
+                self::find($c, QueueTelemetry::class),
+            ),
+        );
+        $container->bind(WorkerPool::class, static fn(): WorkerPool => new WorkerPool(), singleton: true);
+
+        $container->bind(QueueInspector::class, static function (BindableContainer $c): QueueInspector {
+            $queue = $c->get(JobQueue::class);
+            \assert($queue instanceof JobQueue);
+
+            return $queue->driver;
+        }, singleton: true);
+    }
+
+    /** Nothing to wire after registration: handlers are registered by the application. */
+    #[\Override]
+    public function boot(): void {}
+
+    /**
+     * @template T of object
+     * @param class-string<T> $type
+     * @return T|null
+     */
+    private static function find(BindableContainer $container, string $type): ?object
+    {
+        return $container->has($type) ? self::ofType($container->get($type), $type) : null;
+    }
+
+    /**
+     * @template T of object
+     * @param class-string<T> $type
+     * @return T|null
+     */
+    private static function ofType(mixed $candidate, string $type): ?object
+    {
+        return $candidate instanceof $type ? $candidate : null;
+    }
+
+    /**
+     * A JobQueue with the default middleware: logging, the configured job
+     * timeout and failure classification. Build `new JobQueue(...)`
+     * directly for a manager without middleware.
+     */
+    public static function create(
+        ?QueueDriver $driver = null,
+        ?QueueConfiguration $config = null,
+        ?QueueTelemetry $telemetry = null,
+        ?BackoffStrategy $backoff = null,
+    ): JobQueue {
+        $config ??= new QueueConfiguration();
+        $telemetry ??= new QueueTelemetry(new InMemoryMetricsCollector());
+
+        $queue = new JobQueue($driver ?? new MemoryDriver(), $config, $telemetry, $backoff ?? new ExponentialBackoff());
+        $queue->addMiddleware(new LoggingMiddleware());
+        $queue->addMiddleware(new TimeoutMiddleware($config->jobTimeoutSeconds, $telemetry->metrics));
+        $queue->addMiddleware(new RetryMiddleware());
+
+        return $queue;
+    }
+
+    public static function createWorker(
+        JobQueue $queue,
+        ?QueueConfiguration $config = null,
+        ?QueueTelemetry $telemetry = null,
+    ): QueueWorker {
+        return new QueueWorker($queue, $config, $telemetry);
+    }
+
+    public static function createPool(): WorkerPool
+    {
+        return new WorkerPool();
+    }
+}

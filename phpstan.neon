@@ -1,5 +1,24 @@
+includes:
+    # Spec V4.3.3 §13: cognitive complexity <= 15 per method; kcode installs
+    # the rule with the toolchain (devkit.php).
+    - .kcode/vendor/tomasvotruba/cognitive-complexity/config/extension.neon
+
 parameters:
     level: max
+    phpVersion: 80400
     paths:
         - src
-    tmpDir: .phpstan.cache
+        - tests
+        - tools
+    # kcode installs these into .kcode/ (ADR-017): PHPUnit and Eris for the
+    # tests, nikic/php-parser for tools/complexity.php.
+    scanDirectories:
+        - .kcode/vendor/phpunit/phpunit/src
+        - .kcode/vendor/giorgiosironi/eris/src
+        - .kcode/vendor/nikic/php-parser/lib
+    treatPhpDocTypesAsCertain: false
+    cognitive_complexity:
+        function: 15
+        class: 1000
+        dependency_tree: 1000
+        dependency_tree_types: []

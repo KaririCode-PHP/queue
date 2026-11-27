@@ -1,12 +1,15 @@
-/.github export-ignore
-/tests export-ignore
-/tools export-ignore
-/composer.lock export-ignore
-/phpunit.xml.dist export-ignore
-/phpstan.neon export-ignore
-/psalm.xml export-ignore
-/psalm-baseline.xml export-ignore
-/infection.json.dist export-ignore
+* text=auto eol=lf
+
+# Development files stay out of the dist archive (composer --prefer-dist).
+/.github                export-ignore
+/docs                   export-ignore
+/tests                  export-ignore
+/tools                  export-ignore
+/.gitattributes         export-ignore
+/.gitignore             export-ignore
 /.php-cs-fixer.dist.php export-ignore
-/.gitattributes export-ignore
-/.gitignore export-ignore
+/devkit.php             export-ignore
+/infection.json5        export-ignore
+/phpstan.neon           export-ignore
+/phpunit.xml.dist       export-ignore
+/psalm.xml              export-ignore

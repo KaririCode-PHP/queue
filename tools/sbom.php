@@ -3,69 +3,84 @@
 declare(strict_types=1);
 
 /*
- * CycloneDX 1.5 SBOM built from composer.lock (Spec V4.3.3 §32).
- * Runtime packages are "required", development tools "excluded".
- * Usage: php tools/sbom.php [output-file]
+ * Writes a CycloneDX 1.5 SBOM of this package from composer.json and
+ * composer.lock (Spec V4.3.3 §32). Runtime packages are "required"; the
+ * development toolchain is "excluded" because it never ships (§19.6).
+ *
+ * Usage: php tools/sbom.php [output]. The version comes from
+ * COMPOSER_ROOT_VERSION (a leading "v" is dropped) and defaults to dev-main.
  */
 
 $root = dirname(__DIR__);
-$lockFile = $root . '/composer.lock';
 
-if (!is_file($lockFile)) {
-    fwrite(STDERR, "composer.lock not found: run composer update first.\n");
-    exit(1);
-}
+$read = static function (string $file): array {
+    $data = json_decode((string) file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
 
-$composer = json_decode((string) file_get_contents($root . '/composer.json'), true, flags: JSON_THROW_ON_ERROR);
-$lock = json_decode((string) file_get_contents($lockFile), true, flags: JSON_THROW_ON_ERROR);
-$version = getenv('GITHUB_REF_NAME') ?: 'dev';
-
-$component = static function (array $package, string $scope): array {
-    $purl = "pkg:composer/{$package['name']}@{$package['version']}";
-
-    return [
-        'type' => 'library',
-        'bom-ref' => $purl,
-        'name' => $package['name'],
-        'version' => $package['version'],
-        'scope' => $scope,
-        'purl' => $purl,
-        'licenses' => array_map(
-            static fn(string $id): array => ['license' => ['id' => $id]],
-            $package['license'] ?? [],
-        ),
-    ];
+    return is_array($data) ? $data : throw new RuntimeException($file . ' is not a JSON object.');
 };
 
-$uuid = bin2hex(random_bytes(16));
-$uuid[12] = '4';
-$uuid[16] = dechex(8 | (hexdec($uuid[16]) & 3));
+$text = static fn(mixed $value): string => is_scalar($value) ? (string) $value : '';
+
+$licenses = static fn(mixed $ids): array => array_map(
+    static fn(mixed $id): array => ['license' => preg_match('/^[A-Za-z0-9.+-]+$/', $text($id)) === 1 ? ['id' => $text($id)] : ['name' => $text($id)]],
+    array_values((array) $ids),
+);
+
+$component = static function (array $package, string $scope) use ($licenses, $text): array {
+    $name = $text($package['name'] ?? '');
+    $version = ltrim($text($package['version'] ?? ''), 'v');
+    [$group, $short] = array_pad(explode('/', $name, 2), 2, '');
+    $purl = sprintf('pkg:composer/%s@%s', $name, $version);
+    $entry = ['type' => 'library', 'bom-ref' => $purl, 'group' => $group, 'name' => $short, 'version' => $version, 'scope' => $scope, 'purl' => $purl];
+
+    if (($package['license'] ?? []) !== []) {
+        $entry['licenses'] = $licenses($package['license']);
+    }
+
+    $dist = $package['dist'] ?? [];
+    $shasum = is_array($dist) ? $dist['shasum'] ?? '' : '';
+    if (is_string($shasum) && $shasum !== '') {
+        $entry['hashes'] = [['alg' => 'SHA-1', 'content' => $shasum]];
+    }
+
+    return $entry;
+};
+
+$composer = $read($root . '/composer.json');
+$lock = $read($root . '/composer.lock');
+$runtime = (array) ($lock['packages'] ?? []);
+$development = (array) ($lock['packages-dev'] ?? []);
+// The toolchain is installed by kcode (ADR-009); its lock lists the development components.
+if (is_file($root . '/.kcode/composer.lock')) {
+    $toolchain = $read($root . '/.kcode/composer.lock');
+    $development = [...$development, ...(array) ($toolchain['packages'] ?? []), ...(array) ($toolchain['packages-dev'] ?? [])];
+}
+
+$version = ltrim((string) (getenv('COMPOSER_ROOT_VERSION') ?: 'dev-main'), 'v');
+$name = $text($composer['name'] ?? '');
+[$group, $short] = array_pad(explode('/', $name, 2), 2, '');
+$purl = sprintf('pkg:composer/%s@%s', $name, $version);
+
+$bytes = random_bytes(16);
+$bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40);
+$bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80);
 
 $bom = [
     'bomFormat' => 'CycloneDX',
     'specVersion' => '1.5',
-    'serialNumber' => 'urn:uuid:' . implode('-', [substr($uuid, 0, 8), substr($uuid, 8, 4), substr($uuid, 12, 4), substr($uuid, 16, 4), substr($uuid, 20)]),
+    'serialNumber' => 'urn:uuid:' . vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4)),
     'version' => 1,
     'metadata' => [
         'timestamp' => gmdate('Y-m-d\TH:i:s\Z'),
-        'component' => [
-            'type' => 'library',
-            'name' => $composer['name'],
-            'version' => $version,
-            'purl' => "pkg:composer/{$composer['name']}@{$version}",
-        ],
+        'tools' => ['components' => [['type' => 'application', 'author' => 'KaririCode', 'name' => 'tools/sbom.php']]],
+        'component' => ['type' => 'library', 'bom-ref' => $purl, 'group' => $group, 'name' => $short, 'version' => $version, 'purl' => $purl, 'licenses' => $licenses($composer['license'] ?? [])],
     ],
     'components' => [
-        ...array_map(static fn(array $p): array => $component($p, 'required'), $lock['packages'] ?? []),
-        ...array_map(static fn(array $p): array => $component($p, 'excluded'), $lock['packages-dev'] ?? []),
+        ...array_map(static fn(mixed $package): array => $component((array) $package, 'required'), $runtime),
+        ...array_map(static fn(mixed $package): array => $component((array) $package, 'excluded'), $development),
     ],
 ];
 
-$json = json_encode($bom, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
-
-if (isset($argv[1])) {
-    file_put_contents($argv[1], $json);
-    fwrite(STDERR, sprintf("SBOM: %d components written to %s\n", count($bom['components']), $argv[1]));
-} else {
-    echo $json;
-}
+$output = $argv[1] ?? 'sbom.cdx.json';
+file_put_contents($output, json_encode($bom, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+fwrite(STDOUT, sprintf("%s: %s %s, %d runtime and %d development components\n", $output, $name, $version, count($runtime), count($development)));

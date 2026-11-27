@@ -1,0 +1,48 @@
+<?php
+
+// Psalm has no generic signature for \Fiber; PHPStan's has four template
+// parameters. This stub gives Psalm the same four, so one docblock serves
+// both analysers (psalm.xml).
+
+/**
+ * @template TStart
+ * @template TResume
+ * @template TReturn
+ * @template TSuspend
+ */
+final class Fiber
+{
+    public function __construct(callable $callback) {}
+
+    /**
+     * @param TStart ...$args
+     * @return TSuspend|null
+     */
+    public function start(mixed ...$args): mixed {}
+
+    /**
+     * @param TResume|null $value
+     * @return TSuspend|null
+     */
+    public function resume(mixed $value = null): mixed {}
+
+    /** @return TSuspend|null */
+    public function throw(\Throwable $exception): mixed {}
+
+    /** @return TReturn */
+    public function getReturn(): mixed {}
+
+    public function isStarted(): bool {}
+
+    public function isSuspended(): bool {}
+
+    public function isRunning(): bool {}
+
+    public function isTerminated(): bool {}
+
+    // Static: no instance binds the templates, so what passes is mixed
+    public static function suspend(mixed $value = null): mixed {}
+
+    /** @return Fiber<mixed, mixed, mixed, mixed>|null */
+    public static function getCurrent(): ?Fiber {}
+}

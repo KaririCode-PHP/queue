@@ -10,7 +10,7 @@ composer security    # audit of the runtime and the toolchain, secret scan
 composer sbom        # CycloneDX 1.5 SBOM
 ```
 
-[KaririCode Devkit](https://github.com/KaririCode-PHP/devkit) (`kcode`) installs the tools and runs this repository's configs (ADR-017). Install 1.2.1 and check it against its published SHA-256. Mutation testing needs pcov or Xdebug.
+[KaririCode Devkit](https://github.com/KaririCode-PHP/devkit) (`kcode`) installs the tools and runs this repository's configs (ADR-017). Install 1.3.1 and check it against its published SHA-256. Mutation testing needs pcov or Xdebug.
 
 The Redis suites need ext-redis and a server at `REDIS_HOST` / `REDIS_PORT` (default `127.0.0.1:6379`); without them they are skipped, and CI runs them. Each test uses keys under a random prefix and deletes them afterwards. The signal tests need ext-pcntl and ext-posix.
 

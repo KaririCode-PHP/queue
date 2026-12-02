@@ -9,6 +9,12 @@ kariricode/contract 2.12.1, kariricode/exception 2.0.2, psr/clock 1.0.0;
 integrations under test: kariricode/async 4.2.0, kariricode/eventloop 4.2.0,
 psr/event-dispatcher 1.0.0.
 
+Toolchain amended 2026-12-02: the complexity check, the secret scan and
+the SBOM run from KaririCode Devkit 1.3.1 (`kcode complexity`,
+`kcode secret:scan` with its self-test, `kcode sbom`), and CI pins kcode
+1.3.1 by version and SHA-256. The copies in `tools/` are gone; the tool
+versions pinned in `devkit.php` do not change.
+
 ## 1. Gates (§29.1)
 
 | Gate | Command | Result |

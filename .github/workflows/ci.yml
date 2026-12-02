@@ -19,8 +19,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  KCODE_VERSION: 1.2.1
-  KCODE_SHA256: 1bc43b06798b4e7fc1df341cc505f316549f0dd5efb9c8d80031415b0cdf3e3b
+  KCODE_VERSION: 1.3.1
+  KCODE_SHA256: 1833ad0491ad8cf1e8746bdff7413339cd235a35eb3f7307de3737bce004988f
 
 jobs:
   gates:
@@ -60,7 +60,7 @@ jobs:
 
       - name: Install kcode ${{ env.KCODE_VERSION }}, checksum verified
         run: |
-          curl -fsSLo kcode.phar "https://github.com/KaririCode-PHP/devkit/releases/download/v${KCODE_VERSION}/kcode.phar"
+          curl --retry 3 --retry-all-errors --retry-max-time 60 --connect-timeout 10 --max-time 30 -fsSLo kcode.phar "https://github.com/KaririCode-PHP/devkit/releases/download/v${KCODE_VERSION}/kcode.phar"
           echo "${KCODE_SHA256}  kcode.phar" | sha256sum -c -
           sudo install -m 0755 kcode.phar /usr/local/bin/kcode
 
@@ -114,7 +114,7 @@ jobs:
 
       - name: Install kcode ${{ env.KCODE_VERSION }}, checksum verified
         run: |
-          curl -fsSLo kcode.phar "https://github.com/KaririCode-PHP/devkit/releases/download/v${KCODE_VERSION}/kcode.phar"
+          curl --retry 3 --retry-all-errors --retry-max-time 60 --connect-timeout 10 --max-time 30 -fsSLo kcode.phar "https://github.com/KaririCode-PHP/devkit/releases/download/v${KCODE_VERSION}/kcode.phar"
           echo "${KCODE_SHA256}  kcode.phar" | sha256sum -c -
           sudo install -m 0755 kcode.phar /usr/local/bin/kcode
 

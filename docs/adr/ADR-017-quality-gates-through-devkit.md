@@ -1,6 +1,6 @@
 # ADR-017 — Quality Gates through KaririCode Devkit, with the Root Configs
 
-**Status:** Accepted
+**Status:** Accepted; amended 2026-12-02 (KaririCode Devkit 1.3.1)
 **Date:** 2026-11-27
 
 ## Context
@@ -33,13 +33,13 @@ kariricode/async-primitives, which the runtime requires as well.
   runtime's tree; installed into `.kcode/` they would load a second copy of
   those classes.
 - The configs live at the root and point into `.kcode/vendor/`:
-  `phpstan.neon` (level max over src, tests and tools), `psalm.xml` (level 1,
+  `phpstan.neon` (level max over src and tests), `psalm.xml` (level 1,
   no baseline, a `\Fiber` stub because Psalm has no generics for it),
   `phpunit.xml.dist` (unit, integration and conformance suites),
   `infection.json5` (MSI and covered MSI at least 80) and
-  `.php-cs-fixer.dist.php` (PER-CS). `tools/complexity.php` checks the §13
-  budgets (ADR-011), `tools/secret-scan.php` the tracked files and
-  `tools/sbom.php` writes a CycloneDX 1.5 SBOM. The baseline's issues were
+  `.php-cs-fixer.dist.php` (PER-CS). `kcode complexity` checks the §13
+  budgets (ADR-011), `kcode secret:scan` the tracked files and
+  `kcode sbom` writes a CycloneDX 1.5 SBOM. The baseline's issues were
   fixed, not carried over.
 - `composer check` runs style, PHPStan, Psalm, complexity, the suites and
   mutation testing in CI order; `composer security` audits the runtime lock
@@ -51,6 +51,13 @@ kariricode/async-primitives, which the runtime requires as well.
   both with ext-redis and a Redis service, so the Redis suites run instead of
   skipping. Actions are pinned by commit SHA.
 - Every test declares what it covers; conformance tests cover nothing.
+
+Amended 2026-12-02: the complexity check, the secret scan and the SBOM
+run from KaririCode Devkit 1.3.1 (`kcode complexity`, `kcode secret:scan`,
+`kcode sbom`), which ships them since 1.3.0. The copies in `tools/` are
+gone, `tools/complexity-baseline.json` lists the accepted breaches, CI
+pins kcode 1.3.1 by version and SHA-256, and the tool versions pinned in
+`devkit.php` do not change.
 
 ## Consequences
 

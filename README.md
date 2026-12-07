@@ -277,10 +277,11 @@ $driver = new RateLimitedDriver(new RedisDriver($redis, $serializer), $rateLimit
 
 ## Payload security
 
-Both serializers rebuild the job with `unserialize()`, always with an
-explicit `allowed_classes`. When anything other than your application can
-write to the backend, sign the payloads (HMAC-SHA256, verified before
-decoding) and list the job classes. A forged or altered payload fails with
+Both serializers rebuild the job with `unserialize()`, always passing
+`allowed_classes`: the envelope's classes plus the job classes you list,
+or any class when you list none, which is the default. When anything other
+than your application can write to the backend, sign the payloads
+(HMAC-SHA256, verified before decoding) and list the job classes. A forged or altered payload fails with
 `MalformedPayloadException` 4042 before any object is created.
 
 ## Observability

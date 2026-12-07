@@ -1,6 +1,7 @@
 # KaririCode Queue
 
 [![CI](https://github.com/KaririCode-PHP/queue/actions/workflows/ci.yml/badge.svg)](https://github.com/KaririCode-PHP/queue/actions/workflows/ci.yml)
+[![Packagist](https://img.shields.io/packagist/v/kariricode/queue)](https://packagist.org/packages/kariricode/queue)
 [![PHP](https://img.shields.io/badge/PHP-%5E8.4-777BB4)](composer.json)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![ARFA](https://img.shields.io/badge/ARFA-1.3%20level%201-blue)](#conformance)

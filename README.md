@@ -1,17 +1,41 @@
 # KaririCode Queue
 
+[![CI](https://github.com/KaririCode-PHP/queue/actions/workflows/ci.yml/badge.svg)](https://github.com/KaririCode-PHP/queue/actions/workflows/ci.yml)
+[![PHP](https://img.shields.io/badge/PHP-%5E8.4-777BB4)](composer.json)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![ARFA](https://img.shields.io/badge/ARFA-1.3%20level%201-blue)](#conformance)
+[![ASVS](https://img.shields.io/badge/ASVS-5.0%20level%201-blue)](SECURITY.md)
+
+Job queue with memory and Redis drivers, a middleware pipeline, fiber workers, batches and dead letters.
+
 Job queue for PHP 8.4: drivers for memory and Redis, a middleware
 pipeline, three kinds of worker (one job at a time, fibers, event loop),
 batches and dead letters. On Redis, delivery is at least once: a job leaves
 the store only when it is acknowledged, dead-lettered or pushed again.
 
-[![CI](https://github.com/KaririCode-PHP/queue/actions/workflows/ci.yml/badge.svg)](https://github.com/KaririCode-PHP/queue/actions/workflows/ci.yml)
+## Contents
 
-## Installation
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Dispatching](#dispatching)
+- [Failures, retries and dead letters](#failures-retries-and-dead-letters)
+- [Middleware](#middleware)
+- [Workers](#workers)
+- [Drivers](#drivers)
+- [Payload security](#payload-security)
+- [Observability](#observability)
+- [Service provider](#service-provider)
+- [Errors](#errors)
+- [Conformance](#conformance)
+- [Development](#development)
+- [Documentation](#documentation)
+- [Security](#security)
+- [Contributing](#contributing)
+- [Changelog](#changelog)
+- [License](#license)
 
-```bash
-composer require kariricode/queue
-```
+## Requirements
 
 Requires PHP 8.4. Runtime dependencies: kariricode/async-primitives,
 kariricode/contract, kariricode/exception and psr/clock. The optional parts
@@ -26,7 +50,13 @@ it:
 | kariricode/rate-limiter | a limiter for `Integration\RateLimitedDriver` |
 | psr/event-dispatcher | `Integration\EventDispatchBridge` (PSR-14 events) |
 
-## Quick start
+## Installation
+
+```bash
+composer require kariricode/queue
+```
+
+## Usage
 
 ```php
 use KaririCode\Queue\Contract\Job;
@@ -326,6 +356,18 @@ and messages start with `[QU_<code>]`.
 | 4042 | `MalformedPayloadException` (Protocol) | a missing or wrong signature |
 | 4043 | `SerializerMisuseException` | a signing key under 32 bytes |
 
+## Conformance
+
+| Standard | Declared in `composer.json` |
+|---|---|
+| KaririCode Specification | V4.3.3 |
+| ARFA | 1.3, level 1 |
+| OWASP ASVS | 5.0, level 1 |
+| Error codes | QU 4000–4099 |
+
+The quality gates and their latest results:
+[QD-V433-COMPLIANCE](docs/quality/QD-V433-COMPLIANCE.md).
+
 ## Development
 
 The quality gates run through KaririCode Devkit (`kcode` 1.3.1), with
@@ -347,6 +389,22 @@ composer sbom        # CycloneDX 1.5 to sbom.cdx.json
 - [Quality report](docs/quality/QD-V433-COMPLIANCE.md): the gates and their numbers.
 - [CHANGELOG](CHANGELOG.md), [SECURITY](SECURITY.md), [CONTRIBUTING](CONTRIBUTING.md).
 
+## Security
+
+Report a vulnerability privately, as [SECURITY.md](SECURITY.md) describes;
+please do not open a public issue.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the setup and the code rules.
+Questions and bug reports go to
+[GitHub issues](https://github.com/KaririCode-PHP/queue/issues); pull requests
+must pass `composer check`.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
+
 ## License
 
-MIT
+[MIT](LICENSE) © Kariri PHP Framework

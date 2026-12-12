@@ -1,7 +1,7 @@
 # KaririCode Spec V4.3.3 gates (§29.1, §32) through KaririCode Devkit with
 # the root configs (ADR-017). Actions are pinned by commit SHA, with the
 # release they resolve to in a comment; kcode is pinned by version and
-# SHA-256, and devkit.php pins the tools it installs. Both test jobs run a
+# SHA-256, and devkit.lock pins the tools it installs. Both test jobs run a
 # Redis service, so the RedisDriver suites run instead of skipping.
 name: CI
 
@@ -19,13 +19,14 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  KCODE_VERSION: 1.3.1
-  KCODE_SHA256: 1833ad0491ad8cf1e8746bdff7413339cd235a35eb3f7307de3737bce004988f
+  KCODE_VERSION: 1.8.0
+  KCODE_SHA256: ceb1ad0875cf3ddeea85d073d5339d8b768903a0b3b40a8b9b3ce059338d025d
 
 jobs:
   gates:
     name: Gates (PHP 8.4)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     services:
       redis:
         image: redis:7
@@ -56,7 +57,7 @@ jobs:
         run: composer validate --strict
 
       - name: Install the runtime and the integrations under test (kariricode/async, kariricode/eventloop, psr/event-dispatcher)
-        run: composer install --no-interaction --no-progress --prefer-dist
+        run: composer install --no-interaction --no-progress --prefer-dist --no-scripts --no-plugins
 
       - name: Install kcode ${{ env.KCODE_VERSION }}, checksum verified
         run: |
@@ -66,6 +67,10 @@ jobs:
 
       - name: Install the toolchain pinned in devkit.php
         run: kcode init
+      - name: The configuration the KaririCode Specification asks for (§29.1)
+        run: kcode --no-docker spec:check
+      - name: Algorithmic cost, the KC-PERF rules (Spec §13.3)
+        run: kcode --no-docker perf:audit
 
       - name: Style, PHPStan max, Psalm 1, complexity, the suites, mutation
         run: composer check
@@ -84,6 +89,7 @@ jobs:
   lowest:
     name: Tests (PHP 8.5, lowest dependencies)
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     services:
       redis:
         image: redis:7
@@ -110,7 +116,7 @@ jobs:
           tools: none
 
       - name: Resolve the lowest versions the constraints allow
-        run: composer update --prefer-lowest --no-interaction --no-progress --prefer-dist
+        run: composer update --prefer-lowest --no-interaction --no-progress --prefer-dist --no-scripts --no-plugins
 
       - name: Install kcode ${{ env.KCODE_VERSION }}, checksum verified
         run: |
@@ -128,6 +134,7 @@ jobs:
     name: Dependency review
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

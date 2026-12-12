@@ -381,7 +381,7 @@ final class SpecConformanceTest extends TestCase
         self::assertSame(['ext-redis', 'kariricode/async', 'kariricode/eventloop', 'kariricode/rate-limiter', 'psr/event-dispatcher'], array_keys($composer['suggest']), 'ADR-003');
         self::assertSame(['version' => '1.3', 'level' => 1], $composer['extra']['kariricode']['arfa'], '§29.3 G4');
         self::assertSame(['version' => '5.0', 'level' => 1], $composer['extra']['kariricode']['asvs'], '§29.3 G4');
-        self::assertSame('4.3.3', $composer['extra']['kariricode']['spec'], 'E-044');
+        self::assertSame('4.6.0', $composer['extra']['kariricode']['spec'], 'E-044');
         self::assertSame('QU 4000–4099', $composer['extra']['kariricode']['error-code-range']);
     }
 

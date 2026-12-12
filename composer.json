@@ -73,7 +73,7 @@
                 "version": "5.0",
                 "level": 1
             },
-            "spec": "4.3.3",
+            "spec": "4.6.0",
             "error-code-range": "QU 4000–4099"
         },
         "branch-alias": {

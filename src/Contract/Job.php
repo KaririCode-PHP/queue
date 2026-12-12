@@ -39,5 +39,7 @@ namespace KaririCode\Queue\Contract;
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/CommandMessage.html
  *
  * @since 4.0.0
+ *
+ * @api
  */
 interface Job {}

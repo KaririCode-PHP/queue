@@ -55,6 +55,8 @@ use KaririCode\Queue\Core\JobEnvelope;
  * @see https://www.php.net/manual/en/function.pcntl-alarm.php
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class TimeoutMiddleware implements JobMiddleware
 {

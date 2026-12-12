@@ -44,6 +44,8 @@ use KaririCode\Queue\Contract\ObservableWorker;
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/CompetingConsumers.html
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class WorkerPool
 {

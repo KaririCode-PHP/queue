@@ -100,6 +100,8 @@ use Psr\Clock\ClockInterface;
  * @see https://redis.io/docs/latest/develop/interact/programmability/eval-intro/
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class RedisDriver implements QueueDriver
 {

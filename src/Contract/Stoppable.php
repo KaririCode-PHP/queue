@@ -33,6 +33,8 @@ namespace KaririCode\Queue\Contract;
  * @see https://www.php.net/manual/en/function.pcntl-signal.php
  *
  * @since 4.0.0
+ *
+ * @api
  */
 interface Stoppable
 {

@@ -40,6 +40,8 @@ use KaririCode\Queue\Contract\WorkerEventHandler;
  * @see https://opentelemetry.io/docs/specs/otel/context/
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final readonly class QueueTelemetry
 {

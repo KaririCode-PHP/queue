@@ -30,6 +30,8 @@ use KaririCode\Exception\ProtocolException;
  * ADR-012; ADR-014.
  *
  * @see https://github.com/KaririCode-PHP/exception/blob/main/CODE-BLOCKS.md
+ *
+ * @api
  */
 final class MalformedPayloadException extends ProtocolException
 {

@@ -33,6 +33,8 @@ namespace KaririCode\Queue\Enum;
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/MessageChannel.html
  *
  * @since 4.0.0
+ *
+ * @api
  */
 enum DriverCapability
 {

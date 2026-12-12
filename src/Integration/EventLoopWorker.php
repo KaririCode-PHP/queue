@@ -65,6 +65,8 @@ use Random\Randomizer;
  * @see https://github.com/KaririCode-PHP/eventloop
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class EventLoopWorker implements ObservableWorker
 {

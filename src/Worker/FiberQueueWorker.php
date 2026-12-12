@@ -71,6 +71,8 @@ use Random\Randomizer;
  * @see https://www.php.net/manual/en/language.fibers.php
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class FiberQueueWorker implements Worker
 {

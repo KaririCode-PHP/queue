@@ -29,6 +29,8 @@ use KaririCode\Queue\Core\JobEnvelope;
  * @see https://cwe.mitre.org/data/definitions/502.html
  *
  * @since 4.0.0
+ *
+ * @api
  */
 interface JobSerializer
 {

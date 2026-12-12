@@ -49,6 +49,8 @@ use KaririCode\Queue\ValueObject\DispatchOptions;
  * @see https://promisesaplus.com/
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class PromiseDispatcher
 {

@@ -27,6 +27,8 @@ use KaririCode\Exception\ValidationException;
  * References: KaririCode Spec V4.3.3 §8.4, E-047; ADR-012; ADR-015.
  *
  * @see https://www.rfc-editor.org/rfc/rfc9562
+ *
+ * @api
  */
 final class InvalidInputException extends ValidationException
 {

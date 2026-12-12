@@ -41,6 +41,8 @@ use KaririCode\Queue\Exception\SerializerMisuseException;
  * @see https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class PhpJobSerializer implements JobSerializer
 {

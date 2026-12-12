@@ -48,6 +48,8 @@ use Random\Randomizer;
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/PollingConsumer.html
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class QueueWorker implements Worker
 {

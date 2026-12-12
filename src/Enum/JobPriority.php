@@ -30,6 +30,8 @@ namespace KaririCode\Queue\Enum;
  * @see https://redis.io/docs/latest/develop/data-types/sorted-sets/
  *
  * @since 4.0.0
+ *
+ * @api
  */
 enum JobPriority: int
 {

@@ -50,6 +50,8 @@ use Psr\Clock\ClockInterface;
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/IdempotentReceiver.html
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class DeduplicationMiddleware implements JobMiddleware
 {

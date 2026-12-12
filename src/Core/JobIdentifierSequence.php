@@ -40,6 +40,8 @@ use Random\Randomizer;
  * @see https://www.rfc-editor.org/rfc/rfc9562#section-6.2
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class JobIdentifierSequence
 {

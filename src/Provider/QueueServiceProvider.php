@@ -53,6 +53,8 @@ use KaririCode\Queue\Worker\WorkerPool;
  * @see https://github.com/KaririCode-PHP/contract
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class QueueServiceProvider implements ServiceProvider
 {

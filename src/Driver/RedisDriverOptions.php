@@ -33,6 +33,8 @@ use KaririCode\Queue\Exception\InvalidConfigurationException;
  * @see https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/#hash-tags
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final readonly class RedisDriverOptions
 {

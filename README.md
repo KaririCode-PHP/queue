@@ -27,6 +27,7 @@ the store only when it is acknowledged, dead-lettered or pushed again.
 - [Payload security](#payload-security)
 - [Observability](#observability)
 - [Service provider](#service-provider)
+- [Limits](#limits)
 - [Errors](#errors)
 - [Conformance](#conformance)
 - [Compatibility](#compatibility)
@@ -355,6 +356,12 @@ $worker = $container->get(QueueWorker::class);   // a new worker on that queue
 The provider also binds a `WorkerPool` singleton and the `QueueInspector`
 (the queue's driver), and takes `QueueTelemetry` and `BackoffStrategy` from
 the container when they are bound.
+
+## Limits
+
+- On Redis, delivery is at least once: a job can run more than once, and each redelivery spends an attempt, so handlers must be idempotent ([ADR-009](docs/adr/ADR-009-redis-at-least-once-delivery.md)).
+- Signal handlers are process-wide: registering one replaces any other pcntl handler for that signal ([ADR-001](docs/adr/ADR-001-signal-handler-composition.md)).
+- A bridge used without its package fails with PHP's class-not-found error: a plain installation pulls no event loop, promise library or PSR-14 dispatcher ([ADR-003](docs/adr/ADR-003-optional-ecosystem-bridges.md)).
 
 ## Errors
 

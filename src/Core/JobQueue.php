@@ -8,6 +8,7 @@ use KaririCode\AsyncPrimitives\Contract\BackoffStrategy;
 use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
 use KaririCode\AsyncPrimitives\Retry\ExponentialBackoff;
 use KaririCode\Contract\Context\ContextStorage;
+use KaririCode\Exception\Failure;
 use KaririCode\Queue\Contract\ContextPropagator;
 use KaririCode\Queue\Contract\Job;
 use KaririCode\Queue\Contract\JobHandler;
@@ -33,7 +34,9 @@ use KaririCode\Queue\ValueObject\QueueTelemetry;
  *     recorded as queue.driver.* metrics and the worker keeps running.
  *   - A handler failure is retried with the BackoffStrategy delay while
  *     attempts <= maxRetries (total attempts = maxRetries + 1), then the
- *     job is dead-lettered.
+ *     job is dead-lettered. A failure that says when to come back (a rate
+ *     limit's ResourceExhausted, a breaker's rejection) waits at least that
+ *     long (ADR-018).
  *   - Permanent failures (UnprocessableJobException) skip retries.
  *   - A job whose handler succeeded is never re-run because its
  *     acknowledgement failed; any redelivery follows the driver's own
@@ -66,7 +69,7 @@ use KaririCode\Queue\ValueObject\QueueTelemetry;
  * Code Block 4000–4099 and the Service Provider); ADR-013 (The Driver Owns
  * the Clock), ADR-014 (Inspection and Batch Progress in the Driver), ADR-015
  * (Monotonic Identifiers), ADR-016 (Context Propagation Through the
- * Envelope).
+ * Envelope), ADR-018 (Retry by Category, after the Failure's Own Delay).
  *
  * Example:
  *
@@ -365,7 +368,7 @@ final class JobQueue
             $this->metrics?->increment('queue.job.permanent_failure');
             $this->moveToDeadLetter($queueName, $failed);
         } elseif ($failed->canRetry()) {
-            $this->scheduleRetry($queueName, $failed);
+            $this->scheduleRetry(queueName: $queueName, failed: $failed, throwable: $throwable);
         } else {
             $this->moveToDeadLetter($queueName, $failed);
         }
@@ -373,9 +376,13 @@ final class JobQueue
         return JobResult::failure($durationMs, $throwable);
     }
 
-    private function scheduleRetry(string $queueName, JobEnvelope $failed): void
+    /** The backoff's delay, or the failure's own when it is longer (ADR-018). */
+    private function scheduleRetry(string $queueName, JobEnvelope $failed, \Throwable $throwable): void
     {
-        $delaySeconds = (int) ceil($this->backoff->calculateDelay($failed->attempts) / 1000);
+        $delaySeconds = max(
+            (int) ceil($this->backoff->calculateDelay($failed->attempts) / 1000),
+            Failure::of($throwable)->retryAfterSeconds ?? 0,
+        );
 
         $retrying = $failed
             ->withStatus(JobStatus::Retrying)

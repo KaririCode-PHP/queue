@@ -30,9 +30,9 @@
     },
     "require": {
         "php": "^8.4",
-        "kariricode/async-primitives": "^4.1",
-        "kariricode/contract": "^2.11",
-        "kariricode/exception": "^2.0.2",
+        "kariricode/async-primitives": "^4.2",
+        "kariricode/contract": "^2.14.1",
+        "kariricode/exception": "^2.1",
         "psr/clock": "^1.0"
     },
     "require-dev": {

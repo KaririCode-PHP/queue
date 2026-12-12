@@ -37,6 +37,8 @@ use Psr\Clock\ClockInterface;
  * @see https://en.wikipedia.org/wiki/Null_object_pattern
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class NullDriver implements QueueDriver
 {

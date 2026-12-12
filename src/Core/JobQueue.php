@@ -82,6 +82,8 @@ use KaririCode\Queue\ValueObject\QueueTelemetry;
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/DeadLetterChannel.html
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class JobQueue
 {

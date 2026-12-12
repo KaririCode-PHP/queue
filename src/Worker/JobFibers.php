@@ -48,6 +48,8 @@ namespace KaririCode\Queue\Worker;
  * @see https://www.php.net/manual/en/class.fiber.php
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class JobFibers
 {

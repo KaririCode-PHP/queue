@@ -35,6 +35,8 @@ use KaririCode\Queue\Exception\InvalidInputException;
  * @see https://refactoring.guru/introduce-parameter-object
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final readonly class DispatchOptions
 {

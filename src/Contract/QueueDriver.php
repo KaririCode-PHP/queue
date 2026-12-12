@@ -59,6 +59,8 @@ use Psr\Clock\ClockInterface;
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/GuaranteedMessaging.html
  *
  * @since 4.0.0
+ *
+ * @api
  */
 interface QueueDriver extends QueueInspector
 {

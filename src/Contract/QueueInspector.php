@@ -41,6 +41,8 @@ use KaririCode\Queue\Core\QueueStatus;
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/DeadLetterChannel.html
  *
  * @since 4.0.0
+ *
+ * @api
  */
 interface QueueInspector
 {

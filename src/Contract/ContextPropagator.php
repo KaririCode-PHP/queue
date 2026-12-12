@@ -54,6 +54,8 @@ namespace KaririCode\Queue\Contract;
  * @see https://www.w3.org/TR/trace-context/
  *
  * @since 4.0.0
+ *
+ * @api
  */
 interface ContextPropagator
 {

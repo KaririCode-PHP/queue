@@ -37,6 +37,8 @@ use KaririCode\Queue\Exception\MalformedPayloadException;
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/Aggregator.html
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final readonly class BatchProgress
 {

@@ -25,6 +25,8 @@ namespace KaririCode\Queue\Core;
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/MessageStore.html
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final readonly class QueueStatus
 {

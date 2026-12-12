@@ -30,6 +30,8 @@ namespace KaririCode\Queue\Contract;
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/CompetingConsumers.html
  *
  * @since 4.0.0
+ *
+ * @api
  */
 interface ObservableWorker extends Stoppable
 {

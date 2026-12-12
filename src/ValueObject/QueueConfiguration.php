@@ -33,6 +33,8 @@ use KaririCode\Queue\Exception\InvalidConfigurationException;
  * @see https://refactoring.guru/introduce-parameter-object
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final readonly class QueueConfiguration
 {

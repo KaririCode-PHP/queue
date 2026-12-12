@@ -37,6 +37,8 @@ use KaririCode\Exception\ErrorCode;
  * and CODE-BLOCKS.md; ADR-012.
  *
  * @see https://github.com/KaririCode-PHP/exception/blob/main/CODE-BLOCKS.md
+ *
+ * @api
  */
 enum QuCode: int implements ErrorCode
 {

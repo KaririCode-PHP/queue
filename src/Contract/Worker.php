@@ -30,6 +30,8 @@ namespace KaririCode\Queue\Contract;
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/PollingConsumer.html
  *
  * @since 4.0.0
+ *
+ * @api
  */
 interface Worker extends ObservableWorker
 {

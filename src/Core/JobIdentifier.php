@@ -45,6 +45,8 @@ use Random\Randomizer;
  * @see https://www.rfc-editor.org/rfc/rfc9562
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final readonly class JobIdentifier
 {

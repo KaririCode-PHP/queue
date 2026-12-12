@@ -44,6 +44,8 @@ use KaririCode\Queue\Exception\SerializerMisuseException;
  * @see https://www.rfc-editor.org/rfc/rfc2104
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final readonly class SignedJobSerializer implements JobSerializer
 {

@@ -29,6 +29,8 @@ use KaririCode\Exception\ConfigurationException;
  * References: KaririCode Spec V4.3.3 §8.4; ADR-005; ADR-012.
  *
  * @see https://www.php.net/manual/en/class.fiber.php
+ *
+ * @api
  */
 final class WorkerMisuseException extends ConfigurationException
 {

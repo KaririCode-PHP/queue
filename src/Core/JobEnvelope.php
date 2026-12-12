@@ -45,6 +45,8 @@ use KaririCode\Queue\Enum\JobStatus;
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/EnvelopeWrapper.html
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final readonly class JobEnvelope
 {

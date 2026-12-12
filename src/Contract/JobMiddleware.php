@@ -48,6 +48,8 @@ use KaririCode\Queue\Core\JobEnvelope;
  * @see https://en.wikipedia.org/wiki/Chain-of-responsibility_pattern
  *
  * @since 4.0.0
+ *
+ * @api
  */
 interface JobMiddleware
 {

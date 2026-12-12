@@ -47,6 +47,8 @@ use KaririCode\Queue\Core\JobEnvelope;
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/MessageEndpoint.html
  *
  * @since 4.0.0
+ *
+ * @api
  */
 interface JobHandler
 {

@@ -50,6 +50,8 @@ use KaririCode\Queue\Exception\UnprocessableJobException;
  * @see https://symfony.com/doc/current/messenger.html#retries-failures
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class RetryMiddleware implements JobMiddleware
 {

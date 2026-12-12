@@ -47,6 +47,8 @@ use Psr\Clock\ClockInterface;
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/PointToPointChannel.html
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class MemoryDriver implements QueueDriver
 {

@@ -22,6 +22,8 @@ showed three problems:
   a `QueueDriver`:
 
   ```php
+use KaririCode\Queue\Integration\RateLimitedDriver;
+
   $driver = new RateLimitedDriver($redisDriver, $rateLimiter);
   ```
 

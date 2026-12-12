@@ -60,6 +60,7 @@ composer require kariricode/queue
 ## Usage
 
 ```php
+// illustrative — needs a Redis server
 use KaririCode\Queue\Contract\Job;
 use KaririCode\Queue\Contract\JobHandler;
 use KaririCode\Queue\Core\JobEnvelope;
@@ -105,6 +106,7 @@ acknowledging it.
 ## Dispatching
 
 ```php
+// illustrative — $queue comes from your application or an earlier example
 use KaririCode\Queue\Enum\JobPriority;
 use KaririCode\Queue\ValueObject\DispatchOptions;
 
@@ -125,11 +127,15 @@ by the built-in drivers, and its progress is counted once per job.
 ## Failures, retries and dead letters
 
 ```php
+// illustrative — SendWelcomeEmail is a class of your application
 use KaririCode\AsyncPrimitives\Retry\FixedBackoff;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Driver\MemoryDriver;
 use KaririCode\Queue\Middleware\RetryMiddleware;
 use KaririCode\Queue\ValueObject\DispatchOptions;
+use KaririCode\Queue\Contract\Job;
+use KaririCode\Queue\Core\JobEnvelope;
+use KaririCode\Queue\Contract\JobHandler;
 
 $queue = new JobQueue(new MemoryDriver(), backoff: new FixedBackoff(0));
 $queue->addMiddleware(new RetryMiddleware()); // a LogicException, or any non-Runtime contract failure, is permanent
@@ -170,6 +176,7 @@ Middleware wraps the handler; the first one added is the outermost.
 | `LoggingMiddleware` | Start, completion and failure lines through your logger callable |
 
 ```php
+// illustrative — $queue comes from your application or an earlier example
 use KaririCode\Queue\Middleware\LoggingMiddleware;
 
 $queue->addMiddleware(new LoggingMiddleware(static fn (string $message, array $context) => $logger->info($message, $context)));
@@ -188,9 +195,15 @@ in a fiber. Scheduling is cooperative: jobs overlap only where a handler
 calls `cooperate()` on the worker's `JobFibers`.
 
 ```php
+// illustrative — SendWelcomeEmail is a class of your application
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\Worker\FiberQueueWorker;
 use KaririCode\Queue\Worker\JobFibers;
+use KaririCode\Queue\Contract\Job;
+use KaririCode\Queue\Core\JobEnvelope;
+use KaririCode\Queue\Contract\JobHandler;
+use KaririCode\Queue\Core\JobQueue;
+use KaririCode\Queue\Driver\MemoryDriver;
 
 final class ImportFeedHandler implements JobHandler
 {
@@ -224,8 +237,11 @@ servers and timers, and never runs the loop itself. Each poll runs in a
 fiber, so a job may await the loop.
 
 ```php
+// illustrative — $queue comes from your application or an earlier example
 use KaririCode\EventLoop\LoopFactory;
 use KaririCode\Queue\Integration\EventLoopWorker;
+use KaririCode\Queue\ValueObject\DispatchOptions;
+use KaririCode\Queue\ValueObject\QueueConfiguration;
 
 $loop = LoopFactory::create();
 $queue->dispatch(new SendWelcomeEmail(3), new DispatchOptions(queue: 'mail'));
@@ -259,6 +275,7 @@ process: tests and single-process tools.
 Every driver is also a `QueueInspector`:
 
 ```php
+// illustrative — $queue comes from your application or an earlier example
 $queue->status('mail');                       // pending, processing, failed
 $queue->driver->peek('mail', limit: 20);      // waiting jobs, in pop order
 $queue->driver->find('mail', $jobId);
@@ -271,7 +288,9 @@ pop. A denied attempt looks like an empty queue, so the job keeps its place
 and its attempts; give a throttled queue its own worker.
 
 ```php
+// illustrative — $redis comes from your application or an earlier example
 use KaririCode\Queue\Integration\RateLimitedDriver;
+use KaririCode\Queue\Driver\RedisDriver;
 
 $driver = new RateLimitedDriver(new RedisDriver($redis, $serializer), $rateLimiter, keyPrefix: 'queue:');
 ```
@@ -295,9 +314,11 @@ turns them into PSR-14 events. A listener that throws is counted and never
 affects a job.
 
 ```php
+// illustrative — $driver comes from your application or an earlier example
 use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
 use KaririCode\Queue\Integration\EventDispatchBridge;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
+use KaririCode\Queue\Provider\QueueServiceProvider;
 
 $queue = QueueServiceProvider::create(driver: $driver, telemetry: new QueueTelemetry(
     metrics: new InMemoryMetricsCollector(),
@@ -314,9 +335,13 @@ workers clear it after every job, so nothing one job stored reaches the next
 ## Service provider
 
 ```php
+// illustrative — $container comes from your application or an earlier example
 use KaririCode\Queue\Contract\QueueDriver;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Worker\QueueWorker;
+use KaririCode\Queue\ValueObject\QueueConfiguration;
+use KaririCode\Queue\Provider\QueueServiceProvider;
+use KaririCode\Queue\Driver\RedisDriver;
 
 // $container: a KaririCode\Contract\DI\BindableContainer
 $container->instance(QueueDriver::class, new RedisDriver($redis, $serializer));

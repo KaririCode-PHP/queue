@@ -87,6 +87,7 @@
         "phpstan": "kcode run phpstan analyse --no-progress --memory-limit=1G",
         "psalm": "kcode run psalm --no-cache",
         "complexity": "kcode complexity src tools/complexity-baseline.json",
+        "perf-audit": "kcode perf:audit",
         "mutation": [
             "Composer\\Config::disableProcessTimeout",
             "kcode run infection --threads=max --no-progress --show-mutations"
@@ -115,6 +116,7 @@
         "phpstan": "PHPStan at level max",
         "psalm": "Psalm at errorLevel 1",
         "complexity": "Spec V4.3.3 §13 budgets: cyclomatic, nesting, parameters",
+        "perf-audit": "Spec §13.3: loops whose cost grows with the square of their array",
         "mutation": "Infection, MSI and covered MSI >= 80",
         "security": "composer audit of the runtime and the toolchain, and a secret scan",
         "sbom": "CycloneDX 1.5 SBOM from composer.lock",

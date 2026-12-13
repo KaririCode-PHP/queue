@@ -22,9 +22,11 @@ use KaririCode\Queue\Exception\UnprocessableJobException;
  * exception (ADR-008).
  *
  * Without a predicate, kariricode/async-primitives'
- * RetryConfiguration::isTransient() decides: a Runtime failure is retried,
- * any other contract family, an \Error or a \LogicException is not, and
- * exceptions from outside the contract are.
+ * RetryConfiguration::isTransient() decides by the category
+ * kariricode/exception gives the failure: Runtime, Conflict,
+ * ResourceExhausted and DeadlineExceeded are retried; the other families,
+ * an \Error and a \LogicException are not; exceptions from outside the
+ * contract are.
  *
  * Preconditions: the predicate receives the failure and returns whether a
  * retry may help; an UnprocessableJobException passes through unchanged.
@@ -45,7 +47,8 @@ use KaririCode\Queue\Exception\UnprocessableJobException;
  *
  * References: ADR-004 (Middleware Pipeline over Stamp and Trait Patterns);
  * ADR-012 (Exceptions, the QU Code Block 4000–4099 and the Service
- * Provider).
+ * Provider); ADR-018 (Retry by Category); KaririCode Specification
+ * ADR-001 (decision 4).
  *
  * @see https://symfony.com/doc/current/messenger.html#retries-failures
  *

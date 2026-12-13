@@ -304,7 +304,7 @@ final class SpecConformanceTest extends TestCase
     public function adrsFollowTheCanonicalSections(): void
     {
         $adrs = glob(self::ROOT . '/docs/adr/ADR-[0-9][0-9][0-9]-*.md') ?: [];
-        self::assertCount(17, $adrs);
+        self::assertCount(18, $adrs);
 
         foreach ($adrs as $adr) {
             preg_match_all('/^## (.+)$/m', (string) file_get_contents($adr), $sections);
@@ -365,13 +365,13 @@ final class SpecConformanceTest extends TestCase
         self::assertSame(
             [
                 'php' => '^8.4',
-                'kariricode/async-primitives' => '^4.1',
-                'kariricode/contract' => '^2.11',
-                'kariricode/exception' => '^2.0.2',
+                'kariricode/async-primitives' => '^4.2',
+                'kariricode/contract' => '^2.14.1',
+                'kariricode/exception' => '^2.1',
                 'psr/clock' => '^1.0',
             ],
             $composer['require'],
-            'ADR-003: the event loop, promises and PSR-14 stay optional; 2.0.2 is the first exception release with the QU block',
+            'ADR-003: the event loop, promises and PSR-14 stay optional; exception 2.1 and async-primitives 4.2 classify by category (ADR-018)',
         );
         self::assertSame(
             ['kariricode/async' => '^4.2', 'kariricode/eventloop' => '^4.2', 'psr/event-dispatcher' => '^1.0'],

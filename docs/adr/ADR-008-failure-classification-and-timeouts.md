@@ -37,7 +37,8 @@ Retries:
   `RetryConfiguration::isTransient()` of kariricode/async-primitives
   decides: a Runtime failure is retried; another contract family, an engine
   `\Error` or a `\LogicException` is permanent; any other exception is
-  retried (ADR-012).
+  retried (ADR-012). Since 4.1.0 the predicate reads kariricode/exception's
+  `Category`, and a retry waits at least the failure's own delay (ADR-018).
 
 Timeouts:
 

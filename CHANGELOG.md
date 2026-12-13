@@ -4,7 +4,19 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package
 follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [4.1.0] — 2026-12-12
+
+### Changed
+
+- A retry waits the backoff's delay or the failure's own when that is
+  longer: a rate limit's `ResourceExhausted::$retryAfterSeconds` or a
+  circuit breaker's rejection, as kariricode/exception's `Failure` reads
+  them (ADR-018).
+- The default classification of `RetryMiddleware` reads the category
+  kariricode/exception gives a failure, through kariricode/async-primitives
+  4.2 (KaririCode Specification ADR-001, decision 4).
+- Requires kariricode/async-primitives `^4.2`, kariricode/exception `^2.1`
+  and kariricode/contract `^2.14.1`.
 
 ## [4.0.0] — 2026-11-27
 

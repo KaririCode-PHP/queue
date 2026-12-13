@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KaririCode\Queue\Tests\Unit\Core;
 
 use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
+use KaririCode\Contract\Exception\ResourceExhausted;
 use KaririCode\Queue\Contract\JobMiddleware;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobQueue;
@@ -206,6 +207,26 @@ final class JobQueueTest extends TestCase
         }
 
         self::assertSame(['dispatched', 'failed', 'retried:0', 'processed'], $events->calls);
+    }
+
+    /** ADR-018: a rate limit says when to come back, and the retry waits that long. */
+    public function testARateLimitedJobIsRetriedNoSoonerThanItsDelay(): void
+    {
+        $events = new RecordingEvents();
+        $manager = new JobQueue($this->driver, telemetry: new QueueTelemetry(metrics: $this->metrics, events: $events), backoff: new ZeroBackoff());
+        $calls = 0;
+        $manager->registerHandler(SampleJob::class, new ScriptedHandler(onHandle: static function () use (&$calls): void {
+            if (++$calls === 1) {
+                throw new class ('quota used up') extends \RuntimeException implements ResourceExhausted {
+                    public ?int $retryAfterSeconds = 30;
+                };
+            }
+        }));
+        $manager->dispatch(new SampleJob(), new DispatchOptions(maxRetries: 1));
+
+        $manager->processNext();
+
+        self::assertSame(['dispatched', 'failed', 'retried:30'], $events->calls);
     }
 
     public function testFailingListenerNeverAffectsTheJob(): void

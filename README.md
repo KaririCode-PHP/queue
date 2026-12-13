@@ -397,13 +397,10 @@ This revision declares KaririCode Specification 4.6.0, ARFA 1.3 level 1 and ASVS
 
 | Standard | Declared in `composer.json` |
 |---|---|
-| KaririCode Specification | V4.3.3 |
+| KaririCode Specification | 4.6.0 |
 | ARFA | 1.3, level 1 |
 | OWASP ASVS | 5.0, level 1 |
 | Error codes | QU 4000–4099 |
-
-The quality gates and their latest results:
-[QD-V433-COMPLIANCE](docs/quality/QD-V433-COMPLIANCE.md).
 
 ## Compatibility
 
@@ -411,7 +408,7 @@ The 60 public types tagged `@api` are covered: within 4.x, a release does not re
 
 ## Development
 
-The quality gates run through KaririCode Devkit (`kcode` 1.3.1), with
+The quality gates run through KaririCode Devkit (`kcode` 1.8.0), with
 the configs committed at the root; the package has no `require-dev`,
 Docker or Makefile.
 
@@ -427,6 +424,7 @@ composer sbom        # CycloneDX 1.5 to sbom.cdx.json
 
 - [SPEC-001](docs/spec/SPEC-001-queue-component.md): the normative behaviour.
 - [ADRs](docs/adr/): the decisions behind it.
+- [QD-V460-COMPLIANCE: kariricode/queue](docs/quality/QD-V460-COMPLIANCE.md)
 - [Quality report](docs/quality/QD-V433-COMPLIANCE.md): the gates and their numbers.
 - [CHANGELOG](CHANGELOG.md), [SECURITY](SECURITY.md), [CONTRIBUTING](CONTRIBUTING.md).
 

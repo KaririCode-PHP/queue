@@ -37,8 +37,10 @@ CI repeats every row above on each push to `main` and on each pull request
 The figures are from attempt 2 of that run. Attempt 1 stopped before the
 mutants: in Infection's initial test run,
 `RedisDriverInspectionTest::testDeadLettersAreListedNewestFirstAndCanBeRetried`
-popped the two retried dead letters in the other order. That test and the
-Redis driver are outside this change; see the open items.
+popped the two retried dead letters in the other order. The test expected
+an order the Redis driver does not promise within one millisecond, where it
+breaks the tie by job ID (ADR-015); since 4.1.0 it retries the two a
+millisecond apart.
 
 ## Not automated
 
@@ -54,4 +56,3 @@ Open, not scored (E-006):
 | Item | Owner |
 |---|---|
 | Signed tag for the release (§32.2) | author |
-| Redis: two dead letters retried in the same millisecond can come back out of the order retried (attempt 1 of run 49044061675) | maintainers |

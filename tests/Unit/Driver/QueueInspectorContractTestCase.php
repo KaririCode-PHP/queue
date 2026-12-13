@@ -153,6 +153,8 @@ abstract class QueueInspectorContractTestCase extends TestCase
         self::assertTrue($driver->retryFailed('q', $middle->id->value), 'found between two others, and only it leaves');
         self::assertFalse($driver->retryFailed('q', $middle->id->value), 'no longer dead-lettered');
         self::assertSame(self::ids([$newest, $oldest]), self::ids($driver->failed('q')));
+        // A retry is an enqueue: within one millisecond the Redis driver breaks the tie by job ID (ADR-015)
+        self::nextMillisecond();
         self::assertTrue($driver->retryFailed('q', $newest->id->value), 'the newest one too');
         self::assertSame(self::ids([$oldest]), self::ids($driver->failed('q')));
 
@@ -222,6 +224,19 @@ abstract class QueueInspectorContractTestCase extends TestCase
         $now = new \DateTimeImmutable();
 
         return new JobEnvelope(job: new SampleJob(), id: JobIdentifier::at($now), createdAt: $now, priority: $priority, delaySeconds: $delaySeconds, queueName: 'q', batchId: $batchId);
+    }
+
+    /**
+     * Waits until the wall clock, which the drivers read, passes the current
+     * millisecond: an enqueue after it sorts after every enqueue before it.
+     */
+    private static function nextMillisecond(): void
+    {
+        $now = (int) floor(microtime(true) * 1000);
+
+        while ((int) floor(microtime(true) * 1000) <= $now) {
+            usleep(100);
+        }
     }
 
     private static function popped(QueueDriver $driver): JobEnvelope

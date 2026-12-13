@@ -10,6 +10,7 @@ declare(strict_types=1);
 // dependencies with the runtime, so they stay in require-dev and resolve in
 // the same tree.
 return [
+    'quality_profile' => 'kariricode',
     'root_configs' => true,
     'tools' => [
         'phpunit' => '11.5.56',

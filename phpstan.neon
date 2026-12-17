@@ -13,6 +13,7 @@ parameters:
     scanDirectories:
         - .kcode/vendor/phpunit/phpunit/src
         - .kcode/vendor/giorgiosironi/eris/src
+        - .kcode/vendor/nikic/php-parser/lib
     treatPhpDocTypesAsCertain: false
     cognitive_complexity:
         function: 15

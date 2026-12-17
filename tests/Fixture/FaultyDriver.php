@@ -6,9 +6,9 @@ namespace KaririCode\Queue\Tests\Fixture;
 
 use KaririCode\Queue\Contract\QueueDriver;
 use KaririCode\Queue\Core\BatchProgress;
+use KaririCode\Queue\Core\Driver\MemoryDriver;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\QueueStatus;
-use KaririCode\Queue\Driver\MemoryDriver;
 use KaririCode\Queue\Enum\DriverCapability;
 use Psr\Clock\ClockInterface;
 

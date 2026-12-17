@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Integration;
 
+use KaririCode\Queue\Core\Driver\RedisDriver;
+use KaririCode\Queue\Core\Driver\RedisDriverOptions;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobIdentifierSequence;
 use KaririCode\Queue\Core\JobQueue;
-use KaririCode\Queue\Driver\RedisDriver;
-use KaririCode\Queue\Driver\RedisDriverOptions;
 use KaririCode\Queue\Tests\Fixture\ManualClock;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use PHPUnit\Framework\Attributes\CoversClass;

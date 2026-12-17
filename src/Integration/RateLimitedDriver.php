@@ -50,7 +50,7 @@ use Psr\Clock\ClockInterface;
  *
  * Example:
  *
- *     use KaririCode\Queue\Driver\RedisDriver;
+ *     use KaririCode\Queue\Core\Driver\RedisDriver;
  *     use KaririCode\Queue\Integration\RateLimitedDriver;
  *
  *     // $rateLimiter: any KaririCode\Contract\Resilience\RateLimiter, e.g. from kariricode/rate-limiter
@@ -112,7 +112,7 @@ final class RateLimitedDriver implements QueueDriver
     #[\Override]
     public function fail(string $queueName, JobEnvelope $envelope, string $reason): void
     {
-        $this->inner->fail($queueName, $envelope, $reason);
+        $this->inner->fail(queueName: $queueName, envelope: $envelope, reason: $reason);
     }
 
     #[\Override]
@@ -140,7 +140,7 @@ final class RateLimitedDriver implements QueueDriver
     #[\Override]
     public function peek(string $queueName, int $limit = 50, int $offset = 0): array
     {
-        return $this->inner->peek($queueName, $limit, $offset);
+        return $this->inner->peek(queueName: $queueName, limit: $limit, offset: $offset);
     }
 
     #[\Override]
@@ -158,7 +158,7 @@ final class RateLimitedDriver implements QueueDriver
     #[\Override]
     public function move(string $jobId, string $fromQueue, string $toQueue): bool
     {
-        return $this->inner->move($jobId, $fromQueue, $toQueue);
+        return $this->inner->move(jobId: $jobId, fromQueue: $fromQueue, toQueue: $toQueue);
     }
 
     #[\Override]

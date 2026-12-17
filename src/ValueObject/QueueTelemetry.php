@@ -32,7 +32,7 @@ use KaririCode\Queue\Contract\WorkerEventHandler;
  *
  * Example:
  *
- *     use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
+ *     use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
  *     use KaririCode\Queue\ValueObject\QueueTelemetry;
  *
  *     $telemetry = new QueueTelemetry(metrics: new InMemoryMetricsCollector());

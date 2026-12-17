@@ -238,7 +238,7 @@ final class SpecConformanceTest extends TestCase
             }
 
             self::assertGreaterThan(0, $factories, $type->getName());
-            self::assertSame(0, preg_match('/new self\(\s*+(?!QuCode::)/', $source), $type->getName() . ': every code is a QuCode case');
+            self::assertSame(0, preg_match('/new self\(\s*+(?!(?:(?:error)?[cC]ode:\s*+)?QuCode::)/', $source), $type->getName() . ': every code is a QuCode case');
             self::assertFalse(self::interpolates($source), $type->getName() . ': no interpolated values; identifiers go through quote() (E-047)');
         }
     }
@@ -365,7 +365,7 @@ final class SpecConformanceTest extends TestCase
         self::assertSame(
             [
                 'php' => '^8.4',
-                'kariricode/async-primitives' => '^4.2',
+                'kariricode/async-primitives' => '^5.0',
                 'kariricode/contract' => '^2.14.1',
                 'kariricode/exception' => '^2.1',
                 'psr/clock' => '^1.0',
@@ -374,7 +374,7 @@ final class SpecConformanceTest extends TestCase
             'ADR-003: the event loop, promises and PSR-14 stay optional; exception 2.1 and async-primitives 4.2 classify by category (ADR-018)',
         );
         self::assertSame(
-            ['kariricode/async' => '^4.2', 'kariricode/eventloop' => '^4.2', 'psr/event-dispatcher' => '^1.0'],
+            ['kariricode/async' => '^5.0', 'kariricode/eventloop' => '^5.0', 'psr/event-dispatcher' => '^1.0'],
             $composer['require-dev'],
             'the optional integrations resolve with the runtime; the tools come from devkit.php (ADR-017)',
         );

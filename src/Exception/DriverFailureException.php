@@ -40,17 +40,17 @@ final class DriverFailureException extends RuntimeException
 {
     public static function pushFailed(string $queueName, \Throwable $previous): self
     {
-        return new self(QuCode::PushFailed, sprintf('Pushing a job to queue %s failed; the cause is chained.', self::quote($queueName)), $previous);
+        return new self(errorCode: QuCode::PushFailed, message: sprintf('Pushing a job to queue %s failed; the cause is chained.', self::quote($queueName)), previous: $previous);
     }
 
     public static function popFailed(string $queueName, \Throwable $previous): self
     {
-        return new self(QuCode::PopFailed, sprintf('Taking a job from queue %s failed; the cause is chained.', self::quote($queueName)), $previous);
+        return new self(errorCode: QuCode::PopFailed, message: sprintf('Taking a job from queue %s failed; the cause is chained.', self::quote($queueName)), previous: $previous);
     }
 
     public static function acknowledgeFailed(string $jobId, \Throwable $previous): self
     {
-        return new self(QuCode::AcknowledgeFailed, sprintf('Acknowledging job %s failed; the cause is chained.', self::quote($jobId)), $previous);
+        return new self(errorCode: QuCode::AcknowledgeFailed, message: sprintf('Acknowledging job %s failed; the cause is chained.', self::quote($jobId)), previous: $previous);
     }
 
     /**
@@ -58,7 +58,7 @@ final class DriverFailureException extends RuntimeException
      */
     public static function operationFailed(string $operation, string $queueName, \Throwable $previous): self
     {
-        return new self(QuCode::OperationFailed, sprintf('The %s operation failed on queue %s; the cause is chained.', $operation, self::quote($queueName)), $previous);
+        return new self(errorCode: QuCode::OperationFailed, message: sprintf('The %s operation failed on queue %s; the cause is chained.', $operation, self::quote($queueName)), previous: $previous);
     }
 
     /**

@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Unit\Core;
 
-use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
-use KaririCode\AsyncPrimitives\Retry\FixedBackoff;
+use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
+use KaririCode\AsyncPrimitives\Core\Retry\FixedBackoff;
+use KaririCode\Queue\Core\Driver\MemoryDriver;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Core\JobResult;
-use KaririCode\Queue\Driver\MemoryDriver;
 use KaririCode\Queue\Enum\JobPriority;
 use KaririCode\Queue\Exception\UnprocessableJobException;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;

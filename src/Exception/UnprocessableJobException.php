@@ -43,6 +43,6 @@ final class UnprocessableJobException extends ConfigurationException
 
     public static function permanentFailure(string $jobId, \Throwable $cause): self
     {
-        return new self(QuCode::PermanentFailure, sprintf('Job %s failed permanently; the cause is chained.', self::quote($jobId)), $cause);
+        return new self(errorCode: QuCode::PermanentFailure, message: sprintf('Job %s failed permanently; the cause is chained.', self::quote($jobId)), previous: $cause);
     }
 }

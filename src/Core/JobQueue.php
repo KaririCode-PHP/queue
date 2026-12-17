@@ -6,7 +6,7 @@ namespace KaririCode\Queue\Core;
 
 use KaririCode\AsyncPrimitives\Contract\BackoffStrategy;
 use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
-use KaririCode\AsyncPrimitives\Retry\ExponentialBackoff;
+use KaririCode\AsyncPrimitives\Core\Retry\ExponentialBackoff;
 use KaririCode\Contract\Context\ContextStorage;
 use KaririCode\Exception\Failure;
 use KaririCode\Queue\Contract\ContextPropagator;
@@ -74,7 +74,7 @@ use KaririCode\Queue\ValueObject\QueueTelemetry;
  * Example:
  *
  *     use KaririCode\Queue\Core\JobQueue;
- *     use KaririCode\Queue\Driver\MemoryDriver;
+ *     use KaririCode\Queue\Core\Driver\MemoryDriver;
  *     use KaririCode\Queue\ValueObject\DispatchOptions;
  *
  *     $queue = new JobQueue(new MemoryDriver());
@@ -283,7 +283,7 @@ final class JobQueue
         try {
             $this->executeMiddlewareChain($processing);
         } catch (\Throwable $throwable) {
-            return $this->handleFailure($queueName, $processing, $throwable, self::elapsedMs($start));
+            return $this->handleFailure(queueName: $queueName, envelope: $processing, throwable: $throwable, durationMs: self::elapsedMs($start));
         }
 
         $durationMs = self::elapsedMs($start);
@@ -403,7 +403,7 @@ final class JobQueue
         $deadLetter = $envelope->withStatus(JobStatus::DeadLetter);
 
         try {
-            $this->driver->fail($queueName, $deadLetter, $deadLetter->failReason ?? 'unknown');
+            $this->driver->fail(queueName: $queueName, envelope: $deadLetter, reason: $deadLetter->failReason ?? 'unknown');
             $this->metrics?->increment('queue.job.dead_letter');
         } catch (\Throwable) {
             $this->metrics?->increment('queue.driver.dead_letter_error');

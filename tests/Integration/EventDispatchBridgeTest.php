@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KaririCode\Queue\Tests\Integration;
 
 use KaririCode\Queue\Core\JobQueue;
+use KaririCode\Queue\Core\Worker\QueueWorker;
 use KaririCode\Queue\Event\JobDispatched;
 use KaririCode\Queue\Event\JobFailed;
 use KaririCode\Queue\Event\JobProcessed;
@@ -19,7 +20,6 @@ use KaririCode\Queue\Tests\Fixture\ZeroBackoff;
 use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
-use KaririCode\Queue\Worker\QueueWorker;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 

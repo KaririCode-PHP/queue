@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Fixture;
 
-use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
+use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
 
 trait ReadsMetrics
 {

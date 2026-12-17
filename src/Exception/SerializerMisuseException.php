@@ -34,7 +34,7 @@ final class SerializerMisuseException extends ConfigurationException
 {
     public static function encodeFailed(string $jobId, \Throwable $previous): self
     {
-        return new self(QuCode::EncodeFailed, sprintf('Job %s cannot be encoded; the cause is chained.', self::quote($jobId)), $previous);
+        return new self(errorCode: QuCode::EncodeFailed, message: sprintf('Job %s cannot be encoded; the cause is chained.', self::quote($jobId)), previous: $previous);
     }
 
     public static function weakSigningKey(int $length, int $minimum): self

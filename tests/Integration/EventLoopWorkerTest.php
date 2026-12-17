@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Integration;
 
-use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
-use KaririCode\EventLoop\Cancellation\CancellationSource;
+use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
 use KaririCode\EventLoop\Contract\EventLoop;
+use KaririCode\EventLoop\Core\Cancellation\CancellationSource;
 use KaririCode\EventLoop\Integration\LoopMetricsBridge;
 use KaririCode\EventLoop\LoopDriver;
 use KaririCode\Queue\Core\JobQueue;

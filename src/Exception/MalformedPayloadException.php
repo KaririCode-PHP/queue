@@ -45,7 +45,7 @@ final class MalformedPayloadException extends ProtocolException
      */
     public static function decodeFailed(string $reason, ?\Throwable $previous = null): self
     {
-        return new self(QuCode::DecodeFailed, sprintf('The job payload cannot be decoded: %s.', $reason), $previous);
+        return new self(errorCode: QuCode::DecodeFailed, message: sprintf('The job payload cannot be decoded: %s.', $reason), previous: $previous);
     }
 
     public static function signatureMismatch(): self

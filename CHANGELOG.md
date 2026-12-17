@@ -43,6 +43,9 @@ names and their code, and only their namespaces change.
   `KaririCode\Contract\DI\BindableContainer::bind()`. The calls to
   phpredis in `RedisDriver` stay positional: the extension does not
   promise the names of its parameters.
+- The lock moves to kariricode/async 5.0.0, kariricode/async-primitives
+  5.0.0, kariricode/contract 2.16.1, kariricode/eventloop 5.0.0 and
+  kariricode/exception 2.1.12.
 
 ### Added
 

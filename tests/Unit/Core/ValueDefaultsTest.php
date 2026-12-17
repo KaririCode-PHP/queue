@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace KaririCode\Queue\Tests\Unit\Core;
 
 use KaririCode\Queue\Core\BatchProgress;
+use KaririCode\Queue\Core\Driver\RedisDriverOptions;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobIdentifier;
 use KaririCode\Queue\Core\QueueStatus;
-use KaririCode\Queue\Driver\RedisDriverOptions;
 use KaririCode\Queue\Enum\JobPriority;
 use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Exception\InvalidConfigurationException;

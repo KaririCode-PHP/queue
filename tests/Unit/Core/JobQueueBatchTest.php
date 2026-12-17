@@ -6,9 +6,9 @@ namespace KaririCode\Queue\Tests\Unit\Core;
 
 use KaririCode\Queue\Core\BatchProgress;
 use KaririCode\Queue\Core\DispatchedBatch;
+use KaririCode\Queue\Core\Driver\MemoryDriver;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobQueue;
-use KaririCode\Queue\Driver\MemoryDriver;
 use KaririCode\Queue\Exception\DriverFailureException;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
 use KaririCode\Queue\Tests\Fixture\SampleJob;

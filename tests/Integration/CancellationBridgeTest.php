@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Integration;
 
-use KaririCode\EventLoop\Cancellation\CancellationSource;
+use KaririCode\EventLoop\Core\Cancellation\CancellationSource;
 use KaririCode\Queue\Core\JobQueue;
+use KaririCode\Queue\Core\Worker\QueueWorker;
 use KaririCode\Queue\Integration\CancellationBridge;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\Tests\Fixture\StopCounter;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
-use KaririCode\Queue\Worker\QueueWorker;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 

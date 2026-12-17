@@ -47,7 +47,7 @@ it:
 
 | Package | Enables |
 |---|---|
-| ext-redis | `Driver\RedisDriver` |
+| ext-redis | `Core\Driver\RedisDriver` |
 | kariricode/eventloop | `Integration\EventLoopWorker`, `Integration\CancellationBridge` |
 | kariricode/async | `Integration\PromiseDispatcher` |
 | kariricode/rate-limiter | a limiter for `Integration\RateLimitedDriver` |
@@ -65,11 +65,11 @@ composer require kariricode/queue
 // illustrative — needs a Redis server
 use KaririCode\Queue\Contract\Job;
 use KaririCode\Queue\Contract\JobHandler;
+use KaririCode\Queue\Core\Driver\RedisDriver;
 use KaririCode\Queue\Core\JobEnvelope;
-use KaririCode\Queue\Driver\RedisDriver;
+use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
+use KaririCode\Queue\Core\Serializer\SignedJobSerializer;
 use KaririCode\Queue\Provider\QueueServiceProvider;
-use KaririCode\Queue\Serializer\JsonJobSerializer;
-use KaririCode\Queue\Serializer\SignedJobSerializer;
 
 final readonly class SendWelcomeEmail implements Job
 {
@@ -130,14 +130,14 @@ by the built-in drivers, and its progress is counted once per job.
 
 ```php
 // illustrative — SendWelcomeEmail is a class of your application
-use KaririCode\AsyncPrimitives\Retry\FixedBackoff;
-use KaririCode\Queue\Core\JobQueue;
-use KaririCode\Queue\Driver\MemoryDriver;
-use KaririCode\Queue\Middleware\RetryMiddleware;
-use KaririCode\Queue\ValueObject\DispatchOptions;
+use KaririCode\AsyncPrimitives\Core\Retry\FixedBackoff;
 use KaririCode\Queue\Contract\Job;
-use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Contract\JobHandler;
+use KaririCode\Queue\Core\Driver\MemoryDriver;
+use KaririCode\Queue\Core\JobEnvelope;
+use KaririCode\Queue\Core\JobQueue;
+use KaririCode\Queue\Core\Middleware\RetryMiddleware;
+use KaririCode\Queue\ValueObject\DispatchOptions;
 
 $queue = new JobQueue(new MemoryDriver(), backoff: new FixedBackoff(0));
 $queue->addMiddleware(new RetryMiddleware()); // a LogicException, or any non-Runtime contract failure, is permanent
@@ -179,7 +179,7 @@ Middleware wraps the handler; the first one added is the outermost.
 
 ```php
 // illustrative — $queue comes from your application or an earlier example
-use KaririCode\Queue\Middleware\LoggingMiddleware;
+use KaririCode\Queue\Core\Middleware\LoggingMiddleware;
 
 $queue->addMiddleware(new LoggingMiddleware(static fn (string $message, array $context) => $logger->info($message, $context)));
 ```
@@ -198,14 +198,14 @@ calls `cooperate()` on the worker's `JobFibers`.
 
 ```php
 // illustrative — SendWelcomeEmail is a class of your application
-use KaririCode\Queue\ValueObject\QueueConfiguration;
-use KaririCode\Queue\Worker\FiberQueueWorker;
-use KaririCode\Queue\Worker\JobFibers;
 use KaririCode\Queue\Contract\Job;
-use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Contract\JobHandler;
+use KaririCode\Queue\Core\Driver\MemoryDriver;
+use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobQueue;
-use KaririCode\Queue\Driver\MemoryDriver;
+use KaririCode\Queue\Core\Worker\FiberQueueWorker;
+use KaririCode\Queue\Core\Worker\JobFibers;
+use KaririCode\Queue\ValueObject\QueueConfiguration;
 
 final class ImportFeedHandler implements JobHandler
 {
@@ -291,8 +291,8 @@ and its attempts; give a throttled queue its own worker.
 
 ```php
 // illustrative — $redis comes from your application or an earlier example
+use KaririCode\Queue\Core\Driver\RedisDriver;
 use KaririCode\Queue\Integration\RateLimitedDriver;
-use KaririCode\Queue\Driver\RedisDriver;
 
 $driver = new RateLimitedDriver(new RedisDriver($redis, $serializer), $rateLimiter, keyPrefix: 'queue:');
 ```
@@ -317,10 +317,10 @@ affects a job.
 
 ```php
 // illustrative — $driver comes from your application or an earlier example
-use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
+use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
 use KaririCode\Queue\Integration\EventDispatchBridge;
-use KaririCode\Queue\ValueObject\QueueTelemetry;
 use KaririCode\Queue\Provider\QueueServiceProvider;
+use KaririCode\Queue\ValueObject\QueueTelemetry;
 
 $queue = QueueServiceProvider::create(driver: $driver, telemetry: new QueueTelemetry(
     metrics: new InMemoryMetricsCollector(),
@@ -339,11 +339,11 @@ workers clear it after every job, so nothing one job stored reaches the next
 ```php
 // illustrative — $container comes from your application or an earlier example
 use KaririCode\Queue\Contract\QueueDriver;
+use KaririCode\Queue\Core\Driver\RedisDriver;
 use KaririCode\Queue\Core\JobQueue;
-use KaririCode\Queue\Worker\QueueWorker;
-use KaririCode\Queue\ValueObject\QueueConfiguration;
+use KaririCode\Queue\Core\Worker\QueueWorker;
 use KaririCode\Queue\Provider\QueueServiceProvider;
-use KaririCode\Queue\Driver\RedisDriver;
+use KaririCode\Queue\ValueObject\QueueConfiguration;
 
 // $container: a KaririCode\Contract\DI\BindableContainer
 $container->instance(QueueDriver::class, new RedisDriver($redis, $serializer));
@@ -404,7 +404,7 @@ This revision declares KaririCode Specification 4.6.0, ARFA 1.3 level 1 and ASVS
 
 ## Compatibility
 
-The 60 public types tagged `@api` are covered: within 4.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 2 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
+The 60 public types tagged `@api` are covered: within 5.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 2 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
 
 ## Development
 

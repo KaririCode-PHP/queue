@@ -4,16 +4,16 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Unit\Core;
 
-use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
+use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
 use KaririCode\Contract\Exception\ResourceExhausted;
 use KaririCode\Queue\Contract\JobMiddleware;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Core\JobResult;
+use KaririCode\Queue\Core\Middleware\RetryMiddleware;
 use KaririCode\Queue\Enum\JobPriority;
 use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Exception\DriverFailureException;
-use KaririCode\Queue\Middleware\RetryMiddleware;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
 use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
 use KaririCode\Queue\Tests\Fixture\RecordingEvents;

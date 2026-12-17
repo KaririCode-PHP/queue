@@ -4,6 +4,52 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package
 follows [Semantic Versioning](https://semver.org/).
 
+## [5.0.0] — 2026-12-17
+
+The folders of `src/` follow the project structure of the KaririCode
+Specification (§31). No behaviour changes: the moved classes keep their
+names and their code, and only their namespaces change.
+
+### Changed
+
+- **Breaking:** only the roles of §31 stay at the top of `src/`
+  (`Contract`, `ValueObject`, `Core`, `Configuration`, `Exception`,
+  `Event`, `Integration`, `Provider`, plus `Enum` and `Attribute`); the
+  folders of the domain move under `Core/`. Update the imports:
+
+  | 4.x | 5.0 |
+  |---|---|
+  | `KaririCode\Queue\Driver\` | `KaririCode\Queue\Core\Driver\` |
+  | `KaririCode\Queue\Middleware\` | `KaririCode\Queue\Core\Middleware\` |
+  | `KaririCode\Queue\Serializer\` | `KaririCode\Queue\Core\Serializer\` |
+  | `KaririCode\Queue\Worker\` | `KaririCode\Queue\Core\Worker\` |
+
+- The tests mirror the new folders.
+- Every method call, static call and `new` with three or more arguments
+  in `src/` names them (§30): 55 calls.
+- Requires kariricode/async-primitives ^5.0, which moved its folders the
+  same way.
+- Requires kariricode/async ^5.0, which moved its folders the same way.
+- Requires kariricode/eventloop ^5.0, which moved its folders the same
+  way.
+- **Breaking for implementations:** a class that implements an interface
+  of the package keeps the parameter names the interface declares. The
+  package calls `KaririCode\Queue\Contract\QueueDriver::fail()`,
+  `KaririCode\Queue\Contract\QueueInspector::peek()` and
+  `KaririCode\Queue\Contract\QueueInspector::move()` with named arguments
+  (§30), and PHP binds a named argument by the name the implementation
+  gives.
+  So does a container given to the provider, for
+  `KaririCode\Contract\DI\BindableContainer::bind()`. The calls to
+  phpredis in `RedisDriver` stay positional: the extension does not
+  promise the names of its parameters.
+
+### Added
+
+- `tests/Conformance/ProjectStructureTest.php` keeps the folders of
+  `src/` and `tests/` to §31, and `NamedArgumentsTest.php` keeps the calls
+  to §30, on every run.
+
 ## [4.1.0] — 2026-12-12
 
 ### Changed

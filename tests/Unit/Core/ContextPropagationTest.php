@@ -6,9 +6,11 @@ namespace KaririCode\Queue\Tests\Unit\Core;
 
 use KaririCode\EventLoop\Contract\EventLoop;
 use KaririCode\EventLoop\LoopDriver;
+use KaririCode\Queue\Core\Driver\MemoryDriver;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobQueue;
-use KaririCode\Queue\Driver\MemoryDriver;
+use KaririCode\Queue\Core\Worker\FiberQueueWorker;
+use KaririCode\Queue\Core\Worker\QueueWorker;
 use KaririCode\Queue\Integration\EventLoopWorker;
 use KaririCode\Queue\Tests\Fixture\ContextProbeHandler;
 use KaririCode\Queue\Tests\Fixture\CurrentTrace;
@@ -17,8 +19,6 @@ use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\TraceHeaderPropagator;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
-use KaririCode\Queue\Worker\FiberQueueWorker;
-use KaririCode\Queue\Worker\QueueWorker;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 

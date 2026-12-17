@@ -4,14 +4,16 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Unit\Provider;
 
-use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
-use KaririCode\AsyncPrimitives\Retry\FixedBackoff;
+use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
+use KaririCode\AsyncPrimitives\Core\Retry\FixedBackoff;
 use KaririCode\Contract\DI\ServiceProvider;
 use KaririCode\Queue\Contract\QueueDriver;
 use KaririCode\Queue\Contract\QueueInspector;
+use KaririCode\Queue\Core\Driver\MemoryDriver;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobQueue;
-use KaririCode\Queue\Driver\MemoryDriver;
+use KaririCode\Queue\Core\Worker\QueueWorker;
+use KaririCode\Queue\Core\Worker\WorkerPool;
 use KaririCode\Queue\Provider\QueueServiceProvider;
 use KaririCode\Queue\Tests\Fixture\ArrayContainer;
 use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
@@ -20,8 +22,6 @@ use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
-use KaririCode\Queue\Worker\QueueWorker;
-use KaririCode\Queue\Worker\WorkerPool;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 

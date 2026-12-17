@@ -30,18 +30,18 @@
     },
     "require": {
         "php": "^8.4",
-        "kariricode/async-primitives": "^4.2",
+        "kariricode/async-primitives": "^5.0",
         "kariricode/contract": "^2.14.1",
         "kariricode/exception": "^2.1",
         "psr/clock": "^1.0"
     },
     "require-dev": {
-        "kariricode/async": "^4.2",
-        "kariricode/eventloop": "^4.2",
+        "kariricode/async": "^5.0",
+        "kariricode/eventloop": "^5.0",
         "psr/event-dispatcher": "^1.0"
     },
     "suggest": {
-        "ext-redis": "Driver\\RedisDriver",
+        "ext-redis": "Core\\Driver\\RedisDriver",
         "kariricode/async": "Integration\\PromiseDispatcher",
         "kariricode/eventloop": "Integration\\EventLoopWorker and Integration\\CancellationBridge",
         "kariricode/rate-limiter": "A RateLimiter for Integration\\RateLimitedDriver",
@@ -77,7 +77,7 @@
             "error-code-range": "QU 4000–4099"
         },
         "branch-alias": {
-            "dev-main": "4.x-dev"
+            "dev-main": "5.x-dev"
         }
     },
     "scripts": {

@@ -6,10 +6,10 @@ namespace KaririCode\Queue\Tests\Integration;
 
 use KaririCode\Queue\Contract\QueueDriver;
 use KaririCode\Queue\Core\BatchProgress;
+use KaririCode\Queue\Core\Driver\RedisDriver;
+use KaririCode\Queue\Core\Driver\RedisDriverOptions;
 use KaririCode\Queue\Core\QueueStatus;
-use KaririCode\Queue\Driver\RedisDriver;
-use KaririCode\Queue\Driver\RedisDriverOptions;
-use KaririCode\Queue\Tests\Unit\Driver\QueueInspectorContractTestCase;
+use KaririCode\Queue\Tests\Unit\Core\Driver\QueueInspectorContractTestCase;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 /**

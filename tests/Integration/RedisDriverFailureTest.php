@@ -4,16 +4,16 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Integration;
 
+use KaririCode\Queue\Core\Driver\RedisDriver;
+use KaririCode\Queue\Core\Driver\RedisDriverOptions;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobIdentifier;
-use KaririCode\Queue\Driver\RedisDriver;
-use KaririCode\Queue\Driver\RedisDriverOptions;
+use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
+use KaririCode\Queue\Core\Serializer\SignedJobSerializer;
 use KaririCode\Queue\Enum\DriverCapability;
 use KaririCode\Queue\Exception\DriverFailureException;
 use KaririCode\Queue\Exception\InvalidConfigurationException;
 use KaririCode\Queue\Exception\SerializerMisuseException;
-use KaririCode\Queue\Serializer\JsonJobSerializer;
-use KaririCode\Queue\Serializer\SignedJobSerializer;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedRedis;
 use KaririCode\Queue\Tests\Fixture\UnencodableJob;

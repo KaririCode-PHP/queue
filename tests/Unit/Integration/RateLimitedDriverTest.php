@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Unit\Integration;
 
-use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
+use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
+use KaririCode\Queue\Core\Driver\MemoryDriver;
 use KaririCode\Queue\Core\JobQueue;
-use KaririCode\Queue\Driver\MemoryDriver;
 use KaririCode\Queue\Enum\DriverCapability;
 use KaririCode\Queue\Integration\RateLimitedDriver;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;

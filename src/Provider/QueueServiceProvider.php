@@ -5,20 +5,20 @@ declare(strict_types=1);
 namespace KaririCode\Queue\Provider;
 
 use KaririCode\AsyncPrimitives\Contract\BackoffStrategy;
-use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
-use KaririCode\AsyncPrimitives\Retry\ExponentialBackoff;
+use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
+use KaririCode\AsyncPrimitives\Core\Retry\ExponentialBackoff;
 use KaririCode\Contract\DI\BindableContainer;
 use KaririCode\Contract\DI\ServiceProvider;
 use KaririCode\Queue\Contract\QueueDriver;
 use KaririCode\Queue\Contract\QueueInspector;
+use KaririCode\Queue\Core\Driver\MemoryDriver;
 use KaririCode\Queue\Core\JobQueue;
-use KaririCode\Queue\Driver\MemoryDriver;
-use KaririCode\Queue\Middleware\RetryMiddleware;
-use KaririCode\Queue\Middleware\TimeoutMiddleware;
+use KaririCode\Queue\Core\Middleware\RetryMiddleware;
+use KaririCode\Queue\Core\Middleware\TimeoutMiddleware;
+use KaririCode\Queue\Core\Worker\QueueWorker;
+use KaririCode\Queue\Core\Worker\WorkerPool;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
-use KaririCode\Queue\Worker\QueueWorker;
-use KaririCode\Queue\Worker\WorkerPool;
 
 /**
  * Factory for bootstrapping the queue subsystem.
@@ -75,28 +75,28 @@ final class QueueServiceProvider implements ServiceProvider
     {
         $container->instance(QueueConfiguration::class, $this->config);
         $container->bind(
-            JobQueue::class,
-            static fn(BindableContainer $c): JobQueue => self::create(
-                self::find($c, QueueDriver::class),
-                self::find($c, QueueConfiguration::class),
-                self::find($c, QueueTelemetry::class),
-                self::find($c, BackoffStrategy::class),
+            abstract: JobQueue::class,
+            concrete: static fn(BindableContainer $c): JobQueue => self::create(
+                driver: self::find($c, QueueDriver::class),
+                config: self::find($c, QueueConfiguration::class),
+                telemetry: self::find($c, QueueTelemetry::class),
+                backoff: self::find($c, BackoffStrategy::class),
             ),
             singleton: true,
         );
         $container->bind(
             QueueWorker::class,
             static fn(BindableContainer $c): QueueWorker => new QueueWorker(
-                self::find($c, JobQueue::class) ?? self::create(),
-                self::find($c, QueueConfiguration::class),
-                self::find($c, QueueTelemetry::class),
+                queue: self::find($c, JobQueue::class) ?? self::create(),
+                config: self::find($c, QueueConfiguration::class),
+                telemetry: self::find($c, QueueTelemetry::class),
             ),
         );
-        $container->bind(WorkerPool::class, static fn(): WorkerPool => new WorkerPool(), singleton: true);
+        $container->bind(abstract: WorkerPool::class, concrete: static fn(): WorkerPool => new WorkerPool(), singleton: true);
 
         $container->bind(
-            QueueInspector::class,
-            static fn(BindableContainer $c): QueueInspector => (self::find($c, JobQueue::class) ?? self::create())->driver,
+            abstract: QueueInspector::class,
+            concrete: static fn(BindableContainer $c): QueueInspector => (self::find($c, JobQueue::class) ?? self::create())->driver,
             singleton: true,
         );
     }
@@ -139,7 +139,7 @@ final class QueueServiceProvider implements ServiceProvider
         $config ??= new QueueConfiguration();
         $telemetry ??= new QueueTelemetry(new InMemoryMetricsCollector());
 
-        $queue = new JobQueue($driver ?? new MemoryDriver(), $config, $telemetry, $backoff ?? new ExponentialBackoff());
+        $queue = new JobQueue(driver: $driver ?? new MemoryDriver(), config: $config, telemetry: $telemetry, backoff: $backoff ?? new ExponentialBackoff());
         $queue->addMiddleware(new TimeoutMiddleware($config->jobTimeoutSeconds, $telemetry->metrics));
         $queue->addMiddleware(new RetryMiddleware());
 
@@ -151,7 +151,7 @@ final class QueueServiceProvider implements ServiceProvider
         ?QueueConfiguration $config = null,
         ?QueueTelemetry $telemetry = null,
     ): QueueWorker {
-        return new QueueWorker($queue, $config, $telemetry);
+        return new QueueWorker(queue: $queue, config: $config, telemetry: $telemetry);
     }
 
     public static function createPool(): WorkerPool

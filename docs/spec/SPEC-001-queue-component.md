@@ -45,10 +45,16 @@ clock, durations from `hrtime()`, randomness from `Random\Randomizer`.
 | `Core` | `DispatchedBatch` | Batch id, queue and envelopes of `dispatchBatch()` |
 | `Core` | `BatchProgress` | Total, completed, failed, cancelled, pending, finished (§7.4) |
 | `Core` | `QueueStatus` | Pending, processing, failed and total at an instant |
-| `Driver` | `MemoryDriver` | Jobs in process memory (§7.2) |
-| `Driver` | `NullDriver` | Accepts and counts pushes, keeps nothing (§7.2) |
-| `Driver` | `RedisDriver` | Lease-based at-least-once delivery on ext-redis (§7.3) |
-| `Driver` | `RedisDriverOptions` | Key prefix, lease, batch lifetime |
+| `Core\Driver` | `MemoryDriver` | Jobs in process memory (§7.2) |
+| `Core\Driver` | `NullDriver` | Accepts and counts pushes, keeps nothing (§7.2) |
+| `Core\Driver` | `RedisDriver` | Lease-based at-least-once delivery on ext-redis (§7.3) |
+| `Core\Driver` | `RedisDriverOptions` | Key prefix, lease, batch lifetime |
+| `Core\Middleware` | `TimeoutMiddleware`, `RetryMiddleware`, `DeduplicationMiddleware`, `LoggingMiddleware` | §6 |
+| `Core\Serializer` | `JsonJobSerializer`, `PhpJobSerializer`, `SignedJobSerializer`, `UnserializeGuard` | §8 |
+| `Core\Worker` | `QueueWorker`, `FiberQueueWorker` | §9.2, §9.3 |
+| `Core\Worker` | `JobFibers` | The fibers a `FiberQueueWorker` owns; `cooperate()` (§9.3) |
+| `Core\Worker` | `WorkerPool`, `GracefulShutdown` | §9.5 |
+| `Core\Worker` | `MemoryGuard` | The memory check the blocking workers share |
 | `Enum` | `DriverCapability` | `Priority`, `DelayedDispatch`, `AtomicBatch`, `BlockingPop`, `DeadLetterQueue`, `Acknowledgment` |
 | `Enum` | `JobPriority` | `Low` (10), `Normal` (50), `High` (80), `Critical` (100) |
 | `Enum` | `JobStatus` | `Pending`, `Processing`, `Completed`, `Failed`, `Retrying`, `DeadLetter` |
@@ -60,16 +66,10 @@ clock, durations from `hrtime()`, randomness from `Random\Randomizer`.
 | `Integration` | `PromiseDispatcher` | Dispatch that returns a promise (§11) |
 | `Integration` | `RateLimitedDriver` | A driver that asks a rate limiter before each pop (§7.5) |
 | `Integration` | `EventDispatchBridge` | `WorkerEventHandler` to PSR-14 (§12.3) |
-| `Middleware` | `TimeoutMiddleware`, `RetryMiddleware`, `DeduplicationMiddleware`, `LoggingMiddleware` | §6 |
 | `Provider` | `QueueServiceProvider` | Container bindings and static factories (§13) |
-| `Serializer` | `JsonJobSerializer`, `PhpJobSerializer`, `SignedJobSerializer`, `UnserializeGuard` | §8 |
 | `ValueObject` | `DispatchOptions` | Queue, priority, delay, retries of one dispatch (§4) |
 | `ValueObject` | `QueueConfiguration` | Queue defaults and worker settings (§9.1) |
 | `ValueObject` | `QueueTelemetry` | Metrics, lifecycle handler, context propagator and storage |
-| `Worker` | `QueueWorker`, `FiberQueueWorker` | §9.2, §9.3 |
-| `Worker` | `JobFibers` | The fibers a `FiberQueueWorker` owns; `cooperate()` (§9.3) |
-| `Worker` | `WorkerPool`, `GracefulShutdown` | §9.5 |
-| `Worker` | `MemoryGuard` | The memory check the blocking workers share |
 
 ## 3. Jobs and envelopes
 

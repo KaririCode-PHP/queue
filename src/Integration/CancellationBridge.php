@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Integration;
 
-use KaririCode\EventLoop\Cancellation\CancellationToken;
+use KaririCode\EventLoop\Core\Cancellation\CancellationToken;
 use KaririCode\Queue\Contract\Stoppable;
 
 /**
@@ -26,7 +26,7 @@ use KaririCode\Queue\Contract\Stoppable;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\Cancellation\CancellationSource;
+ *     use KaririCode\EventLoop\Core\Cancellation\CancellationSource;
  *     use KaririCode\Queue\Integration\CancellationBridge;
  *
  *     $source = new CancellationSource();

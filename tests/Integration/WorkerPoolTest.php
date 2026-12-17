@@ -4,17 +4,17 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Integration;
 
-use KaririCode\AsyncPrimitives\Process\SignalHandler;
+use KaririCode\AsyncPrimitives\Core\Process\SignalHandler;
 use KaririCode\EventLoop\LoopDriver;
 use KaririCode\Queue\Core\JobQueue;
+use KaririCode\Queue\Core\Worker\GracefulShutdown;
+use KaririCode\Queue\Core\Worker\WorkerPool;
 use KaririCode\Queue\Integration\EventLoopWorker;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
-use KaririCode\Queue\Worker\GracefulShutdown;
-use KaririCode\Queue\Worker\WorkerPool;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\RequiresFunction;
 use PHPUnit\Framework\TestCase;

@@ -6,6 +6,7 @@ namespace KaririCode\Queue\Tests\Conformance;
 
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -44,7 +45,8 @@ final class ExampleConformanceTest extends TestCase
 
     /** @param class-string $type */
     #[DataProvider('publicTypes')]
-    public function testEveryPublicTypeShowsAnExampleThatStillCompiles(string $type): void
+    #[Test]
+    public function everyPublicTypeShowsAnExampleThatStillCompiles(string $type): void
     {
         $code = self::example((string) (new \ReflectionClass($type))->getDocComment());
         self::assertNotSame('', $code, "{$type}: add an \"Example:\" section (§17, C4)");

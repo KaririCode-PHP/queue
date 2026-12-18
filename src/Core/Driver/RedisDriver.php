@@ -13,9 +13,15 @@ use KaririCode\Queue\Core\QueueStatus;
 use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
 use KaririCode\Queue\Enum\DriverCapability;
 use KaririCode\Queue\Enum\JobStatus;
+use KaririCode\Queue\Exception\AcknowledgeFailedException;
 use KaririCode\Queue\Exception\DriverFailureException;
 use KaririCode\Queue\Exception\InvalidConfigurationException;
 use KaririCode\Queue\Exception\MalformedPayloadException;
+use KaririCode\Queue\Exception\OperationFailedException;
+use KaririCode\Queue\Exception\PopFailedException;
+use KaririCode\Queue\Exception\PushFailedException;
+use KaririCode\Queue\Exception\ScriptFailedException;
+use KaririCode\Queue\Exception\TransactionFailedException;
 use Psr\Clock\ClockInterface;
 
 /**
@@ -313,7 +319,7 @@ final class RedisDriver implements QueueDriver
         } catch (MalformedPayloadException $exception) {
             $this->quarantine(queueName: $queueName, jobId: $jobId, payload: $payload);
 
-            throw DriverFailureException::popFailed($queueName, $exception);
+            throw PopFailedException::onQueue($queueName, $exception);
         }
 
         return $this->accountForCrashedDeliveries(queueName: $queueName, envelope: $envelope, deliveries: $deliveries);
@@ -374,7 +380,7 @@ final class RedisDriver implements QueueDriver
         try {
             $payloads = $this->redis->lRange($this->key($queueName, 'failed'), 0, $limit - 1);
         } catch (\RedisException $exception) {
-            throw DriverFailureException::operationFailed(operation: 'failed', queueName: $queueName, previous: $exception);
+            throw OperationFailedException::onQueue(operation: 'failed', queueName: $queueName, previous: $exception);
         }
 
         $envelopes = [];
@@ -397,7 +403,7 @@ final class RedisDriver implements QueueDriver
             $ids = self::strings($this->redis->zRange($this->key($queueName, 'ready'), $offset, $offset + $limit - 1));
             $records = $ids === [] ? [] : self::strings($this->redis->hMGet($this->key($queueName, 'jobs'), $ids));
         } catch (\RedisException $exception) {
-            throw DriverFailureException::operationFailed(operation: 'peek', queueName: $queueName, previous: $exception);
+            throw OperationFailedException::onQueue(operation: 'peek', queueName: $queueName, previous: $exception);
         }
         $envelopes = [];
         foreach ($records as $record) {
@@ -416,7 +422,7 @@ final class RedisDriver implements QueueDriver
         try {
             $record = $this->redis->hGet($this->key($queueName, 'jobs'), $jobId);
         } catch (\RedisException $exception) {
-            throw DriverFailureException::operationFailed(operation: 'find', queueName: $queueName, previous: $exception);
+            throw OperationFailedException::onQueue(operation: 'find', queueName: $queueName, previous: $exception);
         }
 
         return $this->decodeRecord($record);
@@ -444,7 +450,7 @@ final class RedisDriver implements QueueDriver
         try {
             $record = $this->redis->hGet($this->key($fromQueue, 'jobs'), $jobId);
         } catch (\RedisException $exception) {
-            throw DriverFailureException::operationFailed(operation: 'move', queueName: $fromQueue, previous: $exception);
+            throw OperationFailedException::onQueue(operation: 'move', queueName: $fromQueue, previous: $exception);
         }
         $envelope = $this->decodeRecord($record);
         // A batch job stays put: its progress is counted in its own queue (ADR-014)
@@ -472,7 +478,7 @@ final class RedisDriver implements QueueDriver
         try {
             $payloads = $this->redis->lRange($this->key($queueName, 'failed'), 0, -1);
         } catch (\RedisException $exception) {
-            throw DriverFailureException::operationFailed(operation: 'retryFailed', queueName: $queueName, previous: $exception);
+            throw OperationFailedException::onQueue(operation: 'retryFailed', queueName: $queueName, previous: $exception);
         }
         foreach (self::strings($payloads) as $payload) {
             $deadLetter = $this->decodeRecord('0|' . $payload);
@@ -521,7 +527,7 @@ final class RedisDriver implements QueueDriver
         try {
             $counts = self::hash($this->redis->hGetAll($this->batchKey($queueName, $batchId)));
         } catch (\RedisException $exception) {
-            throw DriverFailureException::operationFailed(operation: 'batch', queueName: $queueName, previous: $exception);
+            throw OperationFailedException::onQueue(operation: 'batch', queueName: $queueName, previous: $exception);
         }
         if ($counts === []) {
             return null;
@@ -608,8 +614,8 @@ final class RedisDriver implements QueueDriver
             $replies = $this->redis->exec();
         } catch (\RedisException $exception) {
             throw $operation === 'push'
-                ? DriverFailureException::pushFailed($queueName, $exception)
-                : DriverFailureException::operationFailed(operation: $operation, queueName: $queueName, previous: $exception);
+                ? PushFailedException::onQueue($queueName, $exception)
+                : OperationFailedException::onQueue(operation: $operation, queueName: $queueName, previous: $exception);
         }
 
         return $this->replies(replies: $replies, operation: $operation, queueName: $queueName);
@@ -630,7 +636,7 @@ final class RedisDriver implements QueueDriver
         $error = $this->redis->getLastError() ?? 'EXEC returned no replies';
         $this->redis->clearLastError(); // the next failure must not report this one's reason
 
-        throw DriverFailureException::transactionFailed(operation: $operation, queueName: $queueName, error: $error);
+        throw TransactionFailedException::aborted(operation: $operation, queueName: $queueName, redisError: $error);
     }
 
     /**
@@ -654,7 +660,7 @@ final class RedisDriver implements QueueDriver
                 (string) self::MAINTENANCE_BATCH,
             ], 5));
         } catch (\RedisException $exception) {
-            throw DriverFailureException::popFailed($queueName, $exception);
+            throw PopFailedException::onQueue($queueName, $exception);
         }
     }
 
@@ -771,16 +777,16 @@ final class RedisDriver implements QueueDriver
             $reply = self::scriptReply($this->redis->eval(self::SCRIPTS[$operation], [...$keys, ...$arguments], \count($keys)));
         } catch (\RedisException $exception) {
             throw match ($operation) {
-                'acknowledge' => DriverFailureException::acknowledgeFailed($arguments[0] ?? '', $exception),
-                'fail' => DriverFailureException::pushFailed($queueName . ':failed', $exception),
-                default => DriverFailureException::operationFailed(operation: $operation, queueName: $queueName, previous: $exception),
+                'acknowledge' => AcknowledgeFailedException::forJob($arguments[0] ?? '', $exception),
+                'fail' => PushFailedException::onQueue($queueName . ':failed', $exception),
+                default => OperationFailedException::onQueue(operation: $operation, queueName: $queueName, previous: $exception),
             };
         }
         $error = $reply === null ? $this->redis->getLastError() : null;
         if ($error !== null) {
             $this->redis->clearLastError();
 
-            throw DriverFailureException::scriptFailed(operation: $operation, queueName: $queueName, error: $error);
+            throw ScriptFailedException::errorReply(operation: $operation, queueName: $queueName, redisError: $error);
         }
 
         return $reply ?? 0;
@@ -882,10 +888,10 @@ final class RedisDriver implements QueueDriver
     private static function assertPage(int $limit, int $offset): void
     {
         if ($limit < 1) {
-            throw InvalidConfigurationException::invalidValue('limit', 'must be >= 1');
+            throw InvalidConfigurationException::belowOne('limit');
         }
         if ($offset < 0) {
-            throw InvalidConfigurationException::invalidValue('offset', 'must be >= 0');
+            throw InvalidConfigurationException::negative('offset');
         }
     }
 }

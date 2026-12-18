@@ -17,13 +17,15 @@ use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\RequiresFunction;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(WorkerPool::class)]
 #[CoversClass(GracefulShutdown::class)]
 final class WorkerPoolTest extends TestCase
 {
-    public function testEventLoopWorkersOfSeveralQueuesShareOneLoopAndStopTogether(): void
+    #[Test]
+    public function eventLoopWorkersOfSeveralQueuesShareOneLoopAndStopTogether(): void
     {
         $loop = new LoopDriver();
         $pool = new WorkerPool();
@@ -56,7 +58,8 @@ final class WorkerPoolTest extends TestCase
 
     #[RequiresFunction('posix_kill')]
     #[RequiresFunction('pcntl_signal')]
-    public function testTerminationSignalStopsEveryWorker(): void
+    #[Test]
+    public function terminationSignalStopsEveryWorker(): void
     {
         $pool = new WorkerPool(new GracefulShutdown());
         $loop = new LoopDriver();
@@ -77,7 +80,8 @@ final class WorkerPoolTest extends TestCase
 
     #[RequiresFunction('posix_kill')]
     #[RequiresFunction('pcntl_signal')]
-    public function testTheShutdownGivenIsTheOneRegistered(): void
+    #[Test]
+    public function theShutdownGivenIsTheOneRegistered(): void
     {
         $calls = [];
         $handler = (new SignalHandler())->on(\SIGTERM, static function () use (&$calls): void {

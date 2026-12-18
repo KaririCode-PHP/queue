@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KaririCode\Queue\ValueObject;
 
 use KaririCode\Queue\Enum\JobPriority;
+use KaririCode\Queue\Exception\InvalidDispatchOptionException;
 use KaririCode\Queue\Exception\InvalidInputException;
 
 /**
@@ -47,9 +48,9 @@ final readonly class DispatchOptions
         public ?int $maxRetries = null,
     ) {
         match (true) {
-            $queue === '' => throw InvalidInputException::invalidDispatchOption('queue', 'must not be empty'),
-            $delaySeconds < 0 => throw InvalidInputException::invalidDispatchOption('delaySeconds', 'must be >= 0'),
-            $maxRetries !== null && $maxRetries < 0 => throw InvalidInputException::invalidDispatchOption('maxRetries', 'must be >= 0'),
+            $queue === '' => throw InvalidDispatchOptionException::blank('queue'),
+            $delaySeconds < 0 => throw InvalidDispatchOptionException::negative('delaySeconds'),
+            $maxRetries !== null && $maxRetries < 0 => throw InvalidDispatchOptionException::negative('maxRetries'),
             default => null,
         };
     }

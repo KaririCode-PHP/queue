@@ -7,7 +7,7 @@ namespace KaririCode\Queue\Core\Worker;
 use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
 use KaririCode\Queue\Contract\Worker;
 use KaririCode\Queue\Core\JobQueue;
-use KaririCode\Queue\Exception\UnprocessableJobException;
+use KaririCode\Queue\Exception\PermanentFailureException;
 use KaririCode\Queue\Exception\WorkerMisuseException;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
@@ -284,7 +284,7 @@ final class FiberQueueWorker implements Worker
         }
 
         $this->metrics?->increment('queue.fiber_worker.foreign_suspension');
-        $failure = UnprocessableJobException::permanentFailure($this->jobIds[$id], WorkerMisuseException::foreignSuspension());
+        $failure = PermanentFailureException::ofJob($this->jobIds[$id], WorkerMisuseException::foreignSuspension());
         $this->advance(fiber: $fiber, step: static fn(\Fiber $running): mixed => $running->throw($failure), afterForeignSuspension: true);
     }
 

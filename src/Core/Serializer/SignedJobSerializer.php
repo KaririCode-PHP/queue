@@ -8,6 +8,8 @@ use KaririCode\Queue\Contract\JobSerializer;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Exception\MalformedPayloadException;
 use KaririCode\Queue\Exception\SerializerMisuseException;
+use KaririCode\Queue\Exception\SignatureMismatchException;
+use KaririCode\Queue\Exception\WeakSigningKeyException;
 
 /**
  * HMAC-SHA256 integrity layer around any JobSerializer.
@@ -59,7 +61,7 @@ final readonly class SignedJobSerializer implements JobSerializer
         private string $key,
     ) {
         if (\strlen($key) < self::MIN_KEY_BYTES) {
-            throw SerializerMisuseException::weakSigningKey(\strlen($key), self::MIN_KEY_BYTES);
+            throw WeakSigningKeyException::belowMinimum(\strlen($key), self::MIN_KEY_BYTES);
         }
     }
 
@@ -75,14 +77,14 @@ final readonly class SignedJobSerializer implements JobSerializer
     public function deserialize(string $payload): JobEnvelope
     {
         if (\strlen($payload) <= self::SIGNATURE_LENGTH || $payload[self::SIGNATURE_LENGTH] !== '.') {
-            throw MalformedPayloadException::signatureMismatch();
+            throw SignatureMismatchException::missing();
         }
 
         $signature = substr($payload, 0, self::SIGNATURE_LENGTH);
         $body = substr($payload, self::SIGNATURE_LENGTH + 1);
 
         if (!hash_equals(hash_hmac(self::ALGORITHM, $body, $this->key), $signature)) {
-            throw MalformedPayloadException::signatureMismatch();
+            throw SignatureMismatchException::invalid();
         }
 
         return $this->inner->deserialize($body);

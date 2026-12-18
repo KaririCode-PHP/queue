@@ -23,6 +23,7 @@ use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(QueueServiceProvider::class)]
@@ -30,12 +31,14 @@ final class ServiceProviderContractTest extends TestCase
 {
     use ReadsMetrics;
 
-    public function testImplementsTheContractProvider(): void
+    #[Test]
+    public function implementsTheContractProvider(): void
     {
         self::assertInstanceOf(ServiceProvider::class, new QueueServiceProvider());
     }
 
-    public function testRegisterOnlyBinds(): void
+    #[Test]
+    public function registerOnlyBinds(): void
     {
         $container = new ArrayContainer();
 
@@ -47,7 +50,8 @@ final class ServiceProviderContractTest extends TestCase
         self::assertTrue($container->has(WorkerPool::class));
     }
 
-    public function testTheManagerUsesTheBoundDriverAndTheProviderConfiguration(): void
+    #[Test]
+    public function theManagerUsesTheBoundDriverAndTheProviderConfiguration(): void
     {
         $container = new ArrayContainer();
         $driver = new MemoryDriver();
@@ -64,7 +68,8 @@ final class ServiceProviderContractTest extends TestCase
         self::assertSame(1, $driver->size('mail'));
     }
 
-    public function testWorkersAreBuiltPerResolutionAndThePoolIsShared(): void
+    #[Test]
+    public function workersAreBuiltPerResolutionAndThePoolIsShared(): void
     {
         $container = new ArrayContainer();
         (new QueueServiceProvider())->register($container);
@@ -73,7 +78,8 @@ final class ServiceProviderContractTest extends TestCase
         self::assertSame($container->get(WorkerPool::class), $container->get(WorkerPool::class));
     }
 
-    public function testTheInspectorIsTheQueueDriverAndBootDoesNothing(): void
+    #[Test]
+    public function theInspectorIsTheQueueDriverAndBootDoesNothing(): void
     {
         $container = new ArrayContainer();
         $driver = new MemoryDriver();
@@ -86,7 +92,8 @@ final class ServiceProviderContractTest extends TestCase
         self::assertSame($driver, $container->get(QueueInspector::class));
     }
 
-    public function testTheStaticFactoriesBuildWorkersAPoolAndAQueueWithoutLogging(): void
+    #[Test]
+    public function theStaticFactoriesBuildWorkersAPoolAndAQueueWithoutLogging(): void
     {
         $queue = QueueServiceProvider::create(config: new QueueConfiguration(name: 'mail'));
         $worker = QueueServiceProvider::createWorker($queue, new QueueConfiguration(name: 'mail'));
@@ -97,7 +104,8 @@ final class ServiceProviderContractTest extends TestCase
         self::assertSame(1, $queue->driver->size('mail'));
     }
 
-    public function testTheWorkerRunsTheBoundQueueWithItsHandlers(): void
+    #[Test]
+    public function theWorkerRunsTheBoundQueueWithItsHandlers(): void
     {
         $container = new ArrayContainer();
         $container->instance(QueueDriver::class, new MemoryDriver());
@@ -115,7 +123,8 @@ final class ServiceProviderContractTest extends TestCase
         self::assertSame(1, $handler->calls, 'the handler registered on the bound queue ran');
     }
 
-    public function testCreateKeepsTheTelemetryAndTheBackoffItIsGiven(): void
+    #[Test]
+    public function createKeepsTheTelemetryAndTheBackoffItIsGiven(): void
     {
         $metrics = new InMemoryMetricsCollector();
         $queue = QueueServiceProvider::create(telemetry: new QueueTelemetry(metrics: $metrics), backoff: new FixedBackoff(3000));
@@ -128,7 +137,8 @@ final class ServiceProviderContractTest extends TestCase
         self::assertSame(3, $queue->driver->find('default', $envelope->id->value)?->delaySeconds);
     }
 
-    public function testCreateClassifiesFailuresAndTimesJobs(): void
+    #[Test]
+    public function createClassifiesFailuresAndTimesJobs(): void
     {
         $metrics = new InMemoryMetricsCollector();
         $queue = QueueServiceProvider::create(config: new QueueConfiguration(jobTimeoutSeconds: 0.01), telemetry: new QueueTelemetry(metrics: $metrics));

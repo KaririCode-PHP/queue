@@ -296,10 +296,10 @@ final class MemoryDriver implements QueueDriver
     private static function assertPage(int $limit, int $offset): void
     {
         if ($limit < 1) {
-            throw InvalidConfigurationException::invalidValue('limit', 'must be >= 1');
+            throw InvalidConfigurationException::belowOne('limit');
         }
         if ($offset < 0) {
-            throw InvalidConfigurationException::invalidValue('offset', 'must be >= 0');
+            throw InvalidConfigurationException::negative('offset');
         }
     }
 

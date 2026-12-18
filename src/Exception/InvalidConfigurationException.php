@@ -6,39 +6,86 @@ namespace KaririCode\Queue\Exception;
 
 use KaririCode\Exception\ConfigurationException;
 
+// ── Exception: InvalidConfigurationException ─────────────────────────
+// A setting of the queue out of its range (code 4001).
+// ─────────────────────────────────────────────────────────────────────
+
 /**
- * A value the application configured breaks its rule: an empty queue
- * name, a negative retry count, sleep bounds that cross, a Redis key
- * prefix that is empty, an inspection limit below 1. Found when the object
- * is built or the value is first used, never later.
+ * A setting of QueueConfiguration, RedisDriverOptions or an inspection
+ * call is out of its range. The application sets these, so only a change
+ * of its configuration or code fixes them (E-076); the setting is named,
+ * by the name this package gives it.
  *
- * ARFA 1.3: P5. Spec V4.3.3: final, a kariricode/contract Configuration
- * failure, built by named constructors.
+ * One final class per failure (KaririCode Specification 4.8.1 §8.4,
+ * ADR-019): a kariricode/contract Configuration failure, code QU_4001
+ * (QuCode::InvalidConfiguration). Its private constructor fixes the code;
+ * each named constructor states one rule.
  *
- * Preconditions: none.
+ * Preconditions: built only by its named constructors; a message states
+ * the rule and never repeats a value a client supplied (E-047).
  *
- * Thread-safety: an exception belongs to the call that threw it.
+ * Thread-safety: an exception, created per failure.
  *
  * Side effects: none.
  *
  * Example:
  *
- *     new QueueConfiguration(name: '');   // InvalidConfigurationException 4001
+ *     new QueueConfiguration(workerConcurrency: 0);   // InvalidConfigurationException QU_4001
  *
- * References: KaririCode Spec V4.3.3 §8.4, E-047; ADR-012.
+ * References: ADR-011 (parameter objects); ADR-014 (inspection);
+ * KaririCode Specification 4.8.1 §8.4; ADR-012, ADR-019.
  *
  * @see https://github.com/KaririCode-PHP/exception/blob/main/CODE-BLOCKS.md
  *
  * @api
  */
-final class InvalidConfigurationException extends ConfigurationException
+final class InvalidConfigurationException extends ConfigurationException implements QueueException
 {
-    /**
-     * @param string $field the configuration field, named by this package
-     * @param string $rule  what the value must be, in this package's words
-     */
-    public static function invalidValue(string $field, string $rule): self
+    /** The setting, by the name this package gives it. */
+    public private(set) string $setting = '';
+
+    private function __construct(string $message)
     {
-        return new self(QuCode::InvalidConfiguration, sprintf('Invalid queue configuration: %s %s.', self::quote($field), $rule));
+        parent::__construct(errorCode: QuCode::InvalidConfiguration, message: $message);
+    }
+
+    public static function blank(string $setting): self
+    {
+        $failure = new self('The setting ' . self::quote($setting) . ' must not be empty.');
+        $failure->setting = $setting;
+
+        return $failure;
+    }
+
+    public static function negative(string $setting): self
+    {
+        $failure = new self('The setting ' . self::quote($setting) . ' must be zero or more.');
+        $failure->setting = $setting;
+
+        return $failure;
+    }
+
+    public static function notPositive(string $setting): self
+    {
+        $failure = new self('The setting ' . self::quote($setting) . ' must be more than zero.');
+        $failure->setting = $setting;
+
+        return $failure;
+    }
+
+    public static function belowOne(string $setting): self
+    {
+        $failure = new self('The setting ' . self::quote($setting) . ' must be one or more.');
+        $failure->setting = $setting;
+
+        return $failure;
+    }
+
+    public static function sleepRangeInverted(): self
+    {
+        $failure = new self('The setting "workerMaxSleepMs" must be at least "workerMinSleepMs".');
+        $failure->setting = 'workerMaxSleepMs';
+
+        return $failure;
     }
 }

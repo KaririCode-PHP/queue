@@ -10,8 +10,9 @@ use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobIdentifier;
 use KaririCode\Queue\Enum\JobPriority;
 use KaririCode\Queue\Enum\JobStatus;
+use KaririCode\Queue\Exception\DecodeFailedException;
+use KaririCode\Queue\Exception\EncodeFailedException;
 use KaririCode\Queue\Exception\MalformedPayloadException;
-use KaririCode\Queue\Exception\SerializerMisuseException;
 
 /**
  * JSON envelope with the job object PHP-serialized in a base64 field.
@@ -84,7 +85,7 @@ final class JsonJobSerializer implements JobSerializer
                 'context' => $envelope->context,
             ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
         } catch (\Throwable $throwable) {
-            throw SerializerMisuseException::encodeFailed($envelope->id->value, $throwable);
+            throw EncodeFailedException::ofJob($envelope->id->value, $throwable);
         }
     }
 
@@ -115,7 +116,7 @@ final class JsonJobSerializer implements JobSerializer
         } catch (MalformedPayloadException $exception) {
             throw $exception;
         } catch (\Throwable $throwable) {
-            throw MalformedPayloadException::decodeFailed('an envelope field is invalid', $throwable);
+            throw DecodeFailedException::fieldInvalid($throwable);
         }
     }
 
@@ -127,11 +128,11 @@ final class JsonJobSerializer implements JobSerializer
         try {
             $data = json_decode($payload, true, 64, JSON_THROW_ON_ERROR);
         } catch (\JsonException $exception) {
-            throw MalformedPayloadException::decodeFailed('the payload is not valid JSON', $exception);
+            throw DecodeFailedException::notJson($exception);
         }
 
         if (!\is_array($data)) {
-            throw MalformedPayloadException::decodeFailed('payload is not a JSON object');
+            throw DecodeFailedException::notAnObject();
         }
 
         return $data;
@@ -143,7 +144,7 @@ final class JsonJobSerializer implements JobSerializer
         /** @var mixed $value */
         $value = $data[$field] ?? null;
 
-        return \is_string($value) ? $value : throw MalformedPayloadException::decodeFailed("field '{$field}' must be a string");
+        return \is_string($value) ? $value : throw DecodeFailedException::fieldNotString($field);
     }
 
     /** @param array<mixed> $data */
@@ -152,7 +153,7 @@ final class JsonJobSerializer implements JobSerializer
         /** @var mixed $value */
         $value = $data[$field] ?? null;
 
-        return \is_int($value) ? $value : throw MalformedPayloadException::decodeFailed("field '{$field}' must be an integer");
+        return \is_int($value) ? $value : throw DecodeFailedException::fieldNotInteger($field);
     }
 
     /** @param array<mixed> $data */
@@ -180,14 +181,14 @@ final class JsonJobSerializer implements JobSerializer
         $context = $data['context'] ?? [];
 
         if (!\is_array($context)) {
-            throw MalformedPayloadException::decodeFailed("field 'context' must be an object");
+            throw DecodeFailedException::fieldNotObject('context');
         }
 
         $headers = [];
 
         foreach ($context as $name => $value) {
             if (!\is_string($name) || !\is_string($value)) {
-                throw MalformedPayloadException::decodeFailed('context headers must map strings to strings');
+                throw DecodeFailedException::headersNotStrings();
             }
 
             $headers[$name] = $value;
@@ -205,12 +206,12 @@ final class JsonJobSerializer implements JobSerializer
         $stamps = $data['stamps'] ?? [];
 
         if (!\is_array($stamps)) {
-            throw MalformedPayloadException::decodeFailed("field 'stamps' must be an object");
+            throw DecodeFailedException::fieldNotObject('stamps');
         }
 
         foreach (array_keys($stamps) as $name) {
             if (!\is_string($name)) {
-                throw MalformedPayloadException::decodeFailed('stamp names must be strings');
+                throw DecodeFailedException::stampNamesNotStrings();
             }
         }
 
@@ -223,13 +224,13 @@ final class JsonJobSerializer implements JobSerializer
         $bytes = base64_decode($encoded, true);
 
         if ($bytes === false) {
-            throw MalformedPayloadException::decodeFailed("field 'job_data' is not valid base64");
+            throw DecodeFailedException::jobDataNotBase64();
         }
 
         $job = UnserializeGuard::unserialize($bytes, $this->allowedClasses);
 
         if (!$job instanceof Job || $job::class !== $expectedClass) {
-            throw MalformedPayloadException::decodeFailed('job_data does not hold an allowed job of the class the payload names');
+            throw DecodeFailedException::jobNotAllowed();
         }
 
         return $job;

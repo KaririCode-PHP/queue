@@ -19,6 +19,7 @@ use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -37,7 +38,8 @@ final class ValueObjectPropertiesTest extends TestCase
 {
     use TestTrait;
 
-    public function testAnIdentifierMintedAtAnyInstantIsAVersion7UuidThatEncodesIt(): void
+    #[Test]
+    public function anIdentifierMintedAtAnyInstantIsAVersion7UuidThatEncodesIt(): void
     {
         $this->forAll(Generators::choose(0, 2 ** 47))
             ->then(function (int $ms): void {
@@ -49,7 +51,8 @@ final class ValueObjectPropertiesTest extends TestCase
             });
     }
 
-    public function testIdentifiersSortLikeTheirInstants(): void
+    #[Test]
+    public function identifiersSortLikeTheirInstants(): void
     {
         $this->forAll(Generators::choose(0, 2 ** 46), Generators::choose(1, 2 ** 20))
             ->then(function (int $ms, int $gap): void {
@@ -57,7 +60,8 @@ final class ValueObjectPropertiesTest extends TestCase
             });
     }
 
-    public function testAJobRunsMaxRetriesPlusOneTimes(): void
+    #[Test]
+    public function aJobRunsMaxRetriesPlusOneTimes(): void
     {
         $this->forAll(Generators::choose(0, 10), Generators::choose(0, 15))
             ->then(function (int $maxRetries, int $failedRuns): void {
@@ -71,7 +75,8 @@ final class ValueObjectPropertiesTest extends TestCase
             });
     }
 
-    public function testDispatchOptionsExistOnlyWithLegalValues(): void
+    #[Test]
+    public function dispatchOptionsExistOnlyWithLegalValues(): void
     {
         $this->forAll(Generators::choose(-5, 5), Generators::elements(null, -2, -1, 0, 1, 5))
             ->then(function (int $delay, ?int $maxRetries): void {
@@ -81,7 +86,8 @@ final class ValueObjectPropertiesTest extends TestCase
             });
     }
 
-    public function testAQueueConfigurationExistsOnlyWithLegalWorkerSettings(): void
+    #[Test]
+    public function aQueueConfigurationExistsOnlyWithLegalWorkerSettings(): void
     {
         $this->forAll(Generators::choose(-5, 50), Generators::choose(-5, 50), Generators::choose(0, 30), Generators::choose(-2, 5))
             ->then(function (int $minSleep, int $maxSleep, int $tenths, int $concurrency): void {
@@ -97,7 +103,8 @@ final class ValueObjectPropertiesTest extends TestCase
             });
     }
 
-    public function testARedisLeaseLastsAtLeastOneSecond(): void
+    #[Test]
+    public function aRedisLeaseLastsAtLeastOneSecond(): void
     {
         $this->forAll(Generators::choose(-5, 600))
             ->then(function (int $lease): void {
@@ -105,7 +112,8 @@ final class ValueObjectPropertiesTest extends TestCase
             });
     }
 
-    public function testBatchProgressAddsUp(): void
+    #[Test]
+    public function batchProgressAddsUp(): void
     {
         $this->forAll(Generators::choose(0, 20), Generators::choose(0, 20), Generators::choose(0, 20), Generators::choose(0, 20))
             ->then(function (int $total, int $completed, int $failed, int $cancelled): void {
@@ -123,7 +131,8 @@ final class ValueObjectPropertiesTest extends TestCase
             });
     }
 
-    public function testSequenceKeepsIssueOrderWhateverTheClockDoes(): void
+    #[Test]
+    public function sequenceKeepsIssueOrderWhateverTheClockDoes(): void
     {
         $this->forAll(Generators::seq(Generators::choose(-3, 3)))
             ->then(function (array $steps): void {

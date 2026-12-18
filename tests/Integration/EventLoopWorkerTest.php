@@ -20,12 +20,14 @@ use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(EventLoopWorker::class)]
 final class EventLoopWorkerTest extends TestCase
 {
-    public function testProcessesJobsThenReleasesTheLoop(): void
+    #[Test]
+    public function processesJobsThenReleasesTheLoop(): void
     {
         $loop = new LoopDriver();
         [, $manager, $handler] = $this->queue(jobs: 3);
@@ -39,7 +41,8 @@ final class EventLoopWorkerTest extends TestCase
         self::assertFalse($worker->isRunning());
     }
 
-    public function testStartIsIdempotent(): void
+    #[Test]
+    public function startIsIdempotent(): void
     {
         $metrics = new InMemoryMetricsCollector();
         $loop = new LoopMetricsBridge(new LoopDriver(), $metrics);
@@ -54,7 +57,8 @@ final class EventLoopWorkerTest extends TestCase
         self::assertSame(0, $metrics->snapshot()->gauges['eventloop.timer.active'] ?? null);
     }
 
-    public function testStopRequestedFromInsideAJobIsHonoured(): void
+    #[Test]
+    public function stopRequestedFromInsideAJobIsHonoured(): void
     {
         $loop = new LoopDriver();
         $source = new CancellationSource();
@@ -72,7 +76,8 @@ final class EventLoopWorkerTest extends TestCase
         self::assertSame(2, $driver->size('default'));
     }
 
-    public function testStopCalledByTheJobItselfEndsThePollChain(): void
+    #[Test]
+    public function stopCalledByTheJobItselfEndsThePollChain(): void
     {
         $loop = new LoopDriver();
         /** @var EventLoopWorker|null $worker set below, before the loop runs the job */
@@ -89,7 +94,8 @@ final class EventLoopWorkerTest extends TestCase
         self::assertSame(2, $driver->size('default'));
     }
 
-    public function testJobCanAwaitAnEventLoopSuspension(): void
+    #[Test]
+    public function jobCanAwaitAnEventLoopSuspension(): void
     {
         $loop = new LoopDriver();
         $received = null;
@@ -107,7 +113,8 @@ final class EventLoopWorkerTest extends TestCase
         self::assertSame(0, $worker->failedCount);
     }
 
-    public function testDriverFaultsDoNotBreakThePollChain(): void
+    #[Test]
+    public function driverFaultsDoNotBreakThePollChain(): void
     {
         $loop = new LoopDriver();
         [$driver, $manager, $handler] = $this->queue(jobs: 1);
@@ -120,7 +127,8 @@ final class EventLoopWorkerTest extends TestCase
         self::assertSame(1, $handler->calls);
     }
 
-    public function testAStopAndStartWhileAJobWaitsKeepsOnePollChain(): void
+    #[Test]
+    public function aStopAndStartWhileAJobWaitsKeepsOnePollChain(): void
     {
         $driver = new LoopDriver();
         $metrics = new InMemoryMetricsCollector();
@@ -151,7 +159,8 @@ final class EventLoopWorkerTest extends TestCase
         self::assertSame(1, $timers, 'one poll chain, so one timer pending');
     }
 
-    public function testStopIsIdempotent(): void
+    #[Test]
+    public function stopIsIdempotent(): void
     {
         $metrics = new InMemoryMetricsCollector();
         [, $manager] = $this->queue(jobs: 0);
@@ -166,7 +175,8 @@ final class EventLoopWorkerTest extends TestCase
         self::assertFalse($worker->isRunning());
     }
 
-    public function testFailedJobsAreCountedApartFromProcessedOnes(): void
+    #[Test]
+    public function failedJobsAreCountedApartFromProcessedOnes(): void
     {
         $loop = new LoopDriver();
         $driver = new FaultyDriver();
@@ -184,7 +194,8 @@ final class EventLoopWorkerTest extends TestCase
         self::assertCount(1, $driver->deadLettered);
     }
 
-    public function testABusyQueueIsNotThrottledByThePollInterval(): void
+    #[Test]
+    public function aBusyQueueIsNotThrottledByThePollInterval(): void
     {
         $loop = new LoopDriver();
         [$driver, $manager, $handler] = $this->queue(jobs: 20);
@@ -199,7 +210,8 @@ final class EventLoopWorkerTest extends TestCase
         self::assertLessThan(0.5, microtime(true) - $start, 'a 200 ms timer after each job would take 4 s');
     }
 
-    public function testMaxJobsCountsTheJobsOfEachStart(): void
+    #[Test]
+    public function maxJobsCountsTheJobsOfEachStart(): void
     {
         $loop = new LoopDriver();
         [$driver, $manager, $handler] = $this->queue(jobs: 5);
@@ -215,14 +227,16 @@ final class EventLoopWorkerTest extends TestCase
         self::assertSame(1, $driver->size('default'));
     }
 
-    public function testTheWorkerIdNamesItsKind(): void
+    #[Test]
+    public function theWorkerIdNamesItsKind(): void
     {
         [, $manager] = $this->queue(jobs: 0);
 
         self::assertMatchesRegularExpression('/^evloop-worker-[0-9a-f]{8}$/', (new EventLoopWorker(new LoopDriver(), $manager))->workerId);
     }
 
-    public function testItConsumesTheQueueItIsConfiguredFor(): void
+    #[Test]
+    public function itConsumesTheQueueItIsConfiguredFor(): void
     {
         $loop = new LoopDriver();
         $driver = new FaultyDriver();
@@ -242,7 +256,8 @@ final class EventLoopWorkerTest extends TestCase
         self::assertSame([1, 1, 1], [$snapshot->counters['queue.evloop_worker.started'] ?? 0, $snapshot->counters['queue.evloop_worker.stopped'] ?? 0, $snapshot->gauges['queue.evloop_worker.processed'] ?? 0]);
     }
 
-    public function testIdlePollsBackOffFromTheMinimumInterval(): void
+    #[Test]
+    public function idlePollsBackOffFromTheMinimumInterval(): void
     {
         $loop = new LoopDriver();
         [$driver, $manager, $handler] = $this->queue(jobs: 1);
@@ -259,7 +274,8 @@ final class EventLoopWorkerTest extends TestCase
         self::assertLessThan(1.0, $elapsed);
     }
 
-    public function testWithoutALimitTheWorkerRunsUntilStopped(): void
+    #[Test]
+    public function withoutALimitTheWorkerRunsUntilStopped(): void
     {
         $loop = new LoopDriver();
         $runs = 0;
@@ -279,7 +295,8 @@ final class EventLoopWorkerTest extends TestCase
         self::assertSame(1, $driver->size('default'));
     }
 
-    public function testEachJobLeavesAnEmptyContextBehind(): void
+    #[Test]
+    public function eachJobLeavesAnEmptyContextBehind(): void
     {
         $loop = new LoopDriver();
         $storage = new InMemoryContextStorage();

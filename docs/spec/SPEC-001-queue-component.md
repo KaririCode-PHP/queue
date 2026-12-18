@@ -1,11 +1,11 @@
 # SPEC-001 — Queue Component
 
-**Version:** 4.0.0
-**Date:** 2026-11-27
+**Version:** 6.0.0
+**Date:** 2026-12-18
 **Status:** Normative
 **Implements:** ARFA 1.3 P1 (Immutable State), P2 (Reactive Flow), P3
 (Adaptive Context), P4 (Protocol Agnosticism), P5 (Observability); ADR-001
-to ADR-017
+to ADR-020
 
 This specification replaces the 2026-09-30 draft. The key words MUST, MUST
 NOT, SHOULD and MAY are used as in RFC 2119.
@@ -60,7 +60,8 @@ clock, durations from `hrtime()`, randomness from `Random\Randomizer`.
 | `Enum` | `JobStatus` | `Pending`, `Processing`, `Completed`, `Failed`, `Retrying`, `DeadLetter` |
 | `Event` | `JobDispatched`, `JobProcessed`, `JobFailed`, `JobRetried`, `WorkerStarted` | PSR-14 events (§12.3) |
 | `Exception` | `QuCode` | The codes of block 4000–4099, prefix QU (§14) |
-| `Exception` | seven final exceptions | §14 |
+| `Exception` | `QueueException` and five interfaces that keep the 5.x names of the failures | §14 |
+| `Exception` | seventeen final exceptions, one per code | §14 |
 | `Integration` | `EventLoopWorker` | Polling on event-loop timers (§9.4) |
 | `Integration` | `CancellationBridge` | Stops a `Stoppable` when a token is cancelled (§11) |
 | `Integration` | `PromiseDispatcher` | Dispatch that returns a promise (§11) |
@@ -206,7 +207,7 @@ changed envelope, or catch and rethrow.
 - **`RetryMiddleware(?isRetriable)`.** Rethrows an
   `UnprocessableJobException` as it is. Otherwise, with a predicate, a
   failure the predicate rejects becomes
-  `UnprocessableJobException::permanentFailure()` (4023) with the failure
+  `PermanentFailureException::ofJob()` (4023) with the failure
   chained; without one, async-primitives'
   `RetryConfiguration::isTransient()` decides: a contract `Runtime` failure
   and any exception outside the contract are retried; another contract
@@ -464,33 +465,41 @@ container: `create(?driver, ?config, ?telemetry, ?backoff)` (a
 `MemoryDriver`, an in-memory metrics collector and `ExponentialBackoff` by
 default, plus the middleware of §6), `createWorker()` and `createPool()`.
 
-## 14. Exceptions (ADR-012)
+## 14. Exceptions (ADR-012, ADR-019)
 
-Every exception is final, implements one kariricode/contract family through
-a kariricode/exception base, and is built by a named constructor. Messages
-are fixed text prefixed `[QU_<code>]`; values from the caller go through
-`quote()`, and what a backend or decoder reported is chained, never
-repeated.
+Every failure is a final class on the kariricode/exception base of its
+family, built only by its named constructors, one per rule; the private
+constructor fixes the code (Specification 4.8.1 §8.4). The family says who
+must act. Messages are fixed text prefixed `[QU_<code>]`: queue names,
+operations, settings, options, fields and job classes are quoted; job and
+batch identifiers, rejected values and what Redis reported are typed data
+only; a cause is chained, never repeated (E-047).
 
 | Code | Case | Exception | Family |
 |---|---|---|---|
-| 4001 | `InvalidConfiguration` | `InvalidConfigurationException::invalidValue()` | Configuration |
-| 4010 | `PushFailed` | `DriverFailureException::pushFailed()` | Runtime |
-| 4011 | `PopFailed` | `DriverFailureException::popFailed()` | Runtime |
-| 4012 | `AcknowledgeFailed` | `DriverFailureException::acknowledgeFailed()` | Runtime |
-| 4014 | `OperationFailed` | `DriverFailureException::operationFailed()` | Runtime |
-| 4015 | `ScriptFailed` | `DriverFailureException::scriptFailed()` | Runtime |
-| 4016 | `InconsistentBatch` | `MalformedPayloadException::inconsistentBatch()` | Protocol |
-| 4017 | `TransactionFailed` | `DriverFailureException::transactionFailed()` | Runtime |
-| 4020 | `HandlerNotFound` | `UnprocessableJobException::handlerNotFound()` | Configuration |
-| 4023 | `PermanentFailure` | `UnprocessableJobException::permanentFailure()` | Configuration |
-| 4024 | `InvalidIdentifier` | `InvalidInputException::invalidIdentifier()` | Validation |
-| 4025 | `InvalidDispatchOption` | `InvalidInputException::invalidDispatchOption()` | Validation |
-| 4033 | `ForeignSuspension` | `WorkerMisuseException::foreignSuspension()` | Configuration |
-| 4040 | `EncodeFailed` | `SerializerMisuseException::encodeFailed()` | Configuration |
-| 4041 | `DecodeFailed` | `MalformedPayloadException::decodeFailed()` | Protocol |
-| 4042 | `SignatureMismatch` | `MalformedPayloadException::signatureMismatch()` | Protocol |
-| 4043 | `WeakSigningKey` | `SerializerMisuseException::weakSigningKey()` | Configuration |
+| 4001 | `InvalidConfiguration` | `InvalidConfigurationException` | Configuration |
+| 4010 | `PushFailed` | `PushFailedException` | Runtime |
+| 4011 | `PopFailed` | `PopFailedException` | Runtime |
+| 4012 | `AcknowledgeFailed` | `AcknowledgeFailedException` | Runtime |
+| 4014 | `OperationFailed` | `OperationFailedException` | Runtime |
+| 4015 | `ScriptFailed` | `ScriptFailedException` | Runtime |
+| 4016 | `InconsistentBatch` | `InconsistentBatchException` | Runtime |
+| 4017 | `TransactionFailed` | `TransactionFailedException` | Runtime |
+| 4020 | `HandlerNotFound` | `HandlerNotFoundException` | Configuration |
+| 4023 | `PermanentFailure` | `PermanentFailureException` | Configuration |
+| 4024 | `InvalidIdentifier` | `InvalidIdentifierException` | Validation |
+| 4025 | `InvalidDispatchOption` | `InvalidDispatchOptionException` | Configuration |
+| 4033 | `ForeignSuspension` | `WorkerMisuseException` | Configuration |
+| 4040 | `EncodeFailed` | `EncodeFailedException` | Configuration |
+| 4041 | `DecodeFailed` | `DecodeFailedException` | Runtime |
+| 4042 | `SignatureMismatch` | `SignatureMismatchException` | Runtime |
+| 4043 | `WeakSigningKey` | `WeakSigningKeyException` | Configuration |
+
+`QueueException` is the interface of every failure. The 5.x names stay as
+interfaces of their codes: `DriverFailureException` (4010–4015, 4017),
+`InvalidInputException` (4024, 4025), `MalformedPayloadException` (4016,
+4041, 4042), `SerializerMisuseException` (4040, 4043) and
+`UnprocessableJobException` (4020, 4023).
 
 The block is 4000–4099: 4000–4009 configuration, 4010–4019 drivers,
 4020–4029 jobs and dispatch input, 4030–4039 workers, 4040–4049

@@ -9,15 +9,18 @@ use KaririCode\Contract\Exception\Runtime;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobIdentifier;
 use KaririCode\Queue\Core\Middleware\RetryMiddleware;
+use KaririCode\Queue\Exception\PermanentFailureException;
 use KaririCode\Queue\Exception\UnprocessableJobException;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(RetryMiddleware::class)]
 final class RetryMiddlewareTest extends TestCase
 {
-    public function testRejectedFailureBecomesPermanentAndKeepsItsCause(): void
+    #[Test]
+    public function rejectedFailureBecomesPermanentAndKeepsItsCause(): void
     {
         $cause = new \DomainException('invalid payload');
         $middleware = new RetryMiddleware(static fn(\Throwable $e): bool => !$e instanceof \DomainException);
@@ -31,7 +34,8 @@ final class RetryMiddlewareTest extends TestCase
         }
     }
 
-    public function testRetriableFailureIsRethrownUnchanged(): void
+    #[Test]
+    public function retriableFailureIsRethrownUnchanged(): void
     {
         $cause = new \RuntimeException('timeout talking to SMTP');
         $middleware = new RetryMiddleware(static fn(\Throwable $e): bool => true);
@@ -44,7 +48,8 @@ final class RetryMiddlewareTest extends TestCase
         }
     }
 
-    public function testAcceptsAnyCallableAsPredicate(): void
+    #[Test]
+    public function acceptsAnyCallableAsPredicate(): void
     {
         $middleware = new RetryMiddleware('is_object');
 
@@ -52,9 +57,10 @@ final class RetryMiddlewareTest extends TestCase
         $middleware->process($this->envelope(), static fn() => throw new \LogicException('retriable'));
     }
 
-    public function testPermanentFailureIsNotWrappedTwice(): void
+    #[Test]
+    public function permanentFailureIsNotWrappedTwice(): void
     {
-        $permanent = UnprocessableJobException::permanentFailure('job-1', new \RuntimeException('bad'));
+        $permanent = PermanentFailureException::ofJob('job-1', new \RuntimeException('bad'));
         $middleware = new RetryMiddleware(static fn(\Throwable $e): bool => false);
 
         try {
@@ -70,7 +76,8 @@ final class RetryMiddlewareTest extends TestCase
         return new JobEnvelope(job: new SampleJob(), id: JobIdentifier::at(new \DateTimeImmutable()), createdAt: new \DateTimeImmutable());
     }
 
-    public function testWithoutPredicateANonRuntimeFamilyIsNotRetried(): void
+    #[Test]
+    public function withoutPredicateANonRuntimeFamilyIsNotRetried(): void
     {
         $cause = new class ('misconfigured') extends \LogicException implements Configuration {};
 
@@ -83,7 +90,8 @@ final class RetryMiddlewareTest extends TestCase
         }
     }
 
-    public function testWithoutPredicateARuntimeFamilyIsRethrownForRetry(): void
+    #[Test]
+    public function withoutPredicateARuntimeFamilyIsRethrownForRetry(): void
     {
         $cause = new class ('store unavailable') extends \RuntimeException implements Runtime {};
 

@@ -112,3 +112,20 @@ erratum E-047 forbids repeating input unquoted in a message.
   `ErrorCode`, CODE-BLOCKS.md.
 - https://github.com/KaririCode-PHP/exception/blob/main/CODE-BLOCKS.md
 - RFC 9110 §15.5 and §15.6 (the status codes edges map families to).
+
+## Amendment — 2026-12-18: the family says who must act (6.0.0)
+
+Specification 4.8.1 §8.4 (E-075, E-076) gives a failure the family of
+whoever can fix it, and tells the request's caller (an edge's client) from
+the calling code (the application that uses the package). ADR-019 gives each
+code its own final class. Four codes change family; none changes its number:
+
+| Code | Until 5.x | 6.0.0 | Who acts |
+|---|---|---|---|
+| 4016 | Protocol | Runtime | The counts come from the store, a dependency: data a dependency answered is never the caller's fault. |
+| 4041 | Protocol | Runtime | The payload comes from the store; the driver quarantines it. |
+| 4042 | Protocol | Runtime | The same: a missing or wrong signature on data from the store. |
+| 4025 | Validation | Configuration | The application's code builds the `DispatchOptions` it passes, so a wrong option is misuse of the API that only a change of that code fixes. This reverses the third alternative above, which took the calling code for the caller. |
+
+`RetryMiddleware` never sees these four: they happen before a job runs or
+outside one. The other codes keep their families.

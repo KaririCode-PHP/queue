@@ -44,9 +44,9 @@ final readonly class RedisDriverOptions
         public int $batchTtlSeconds = 604_800,
     ) {
         match (true) {
-            $prefix === '' => throw InvalidConfigurationException::invalidValue('prefix', 'must not be empty'),
-            $leaseSeconds < 1 => throw InvalidConfigurationException::invalidValue('leaseSeconds', 'must be >= 1'),
-            $batchTtlSeconds < 1 => throw InvalidConfigurationException::invalidValue('batchTtlSeconds', 'must be >= 1'),
+            $prefix === '' => throw InvalidConfigurationException::blank('prefix'),
+            $leaseSeconds < 1 => throw InvalidConfigurationException::belowOne('leaseSeconds'),
+            $batchTtlSeconds < 1 => throw InvalidConfigurationException::belowOne('batchTtlSeconds'),
             default => null,
         };
     }

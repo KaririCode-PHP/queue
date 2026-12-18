@@ -9,13 +9,15 @@ use KaririCode\Queue\Exception\InvalidInputException;
 use KaririCode\Queue\Tests\Fixture\FixedEngine;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Random\Randomizer;
 
 #[CoversClass(JobIdentifier::class)]
 final class JobIdentifierTest extends TestCase
 {
-    public function testGeneratedIdentifiersAreRfc9562Version7(): void
+    #[Test]
+    public function generatedIdentifiersAreRfc9562Version7(): void
     {
         for ($i = 0; $i < 200; ++$i) {
             self::assertMatchesRegularExpression(
@@ -25,7 +27,8 @@ final class JobIdentifierTest extends TestCase
         }
     }
 
-    public function testTheTimestampPrefixIsTheCurrentUnixTimeInMilliseconds(): void
+    #[Test]
+    public function theTimestampPrefixIsTheCurrentUnixTimeInMilliseconds(): void
     {
         $before = (int) floor(microtime(true) * 1000);
         $id = (JobIdentifier::at(new \DateTimeImmutable()))->value;
@@ -37,7 +40,8 @@ final class JobIdentifierTest extends TestCase
         self::assertLessThanOrEqual($after, $timestamp);
     }
 
-    public function testIdentifiersFromDifferentMillisecondsSortByCreation(): void
+    #[Test]
+    public function identifiersFromDifferentMillisecondsSortByCreation(): void
     {
         $time = new \DateTimeImmutable('2026-10-01 12:00:00.000000');
         $first = JobIdentifier::at($time)->value;
@@ -46,7 +50,8 @@ final class JobIdentifierTest extends TestCase
         self::assertLessThan(0, strcmp($first, $second));
     }
 
-    public function testGivenUuidsAreNormalisedToLowercase(): void
+    #[Test]
+    public function givenUuidsAreNormalisedToLowercase(): void
     {
         self::assertSame(
             '0192f3a4-7b1c-7def-8a12-3456789abcde',
@@ -55,7 +60,8 @@ final class JobIdentifierTest extends TestCase
     }
 
     #[DataProvider('invalidIdentifiers')]
-    public function testRejectsValuesThatAreNotUuids(string $value): void
+    #[Test]
+    public function rejectsValuesThatAreNotUuids(string $value): void
     {
         $this->expectException(InvalidInputException::class);
         $this->expectExceptionCode(4024);
@@ -73,7 +79,8 @@ final class JobIdentifierTest extends TestCase
         yield 'wrong variant' => ['0192f3a4-7b1c-7def-4a12-3456789abcde'];
     }
 
-    public function testTheTimestampBitsAreTheGivenInstant(): void
+    #[Test]
+    public function theTimestampBitsAreTheGivenInstant(): void
     {
         $time = new \DateTimeImmutable('2026-10-01 12:00:00.123000+00:00');
         $id = JobIdentifier::at($time)->value;
@@ -82,7 +89,8 @@ final class JobIdentifierTest extends TestCase
         self::assertSame('7', $id[14], 'version 7');
     }
 
-    public function testTheRandomBitsSitWhereRfc9562PutsThem(): void
+    #[Test]
+    public function theRandomBitsSitWhereRfc9562PutsThem(): void
     {
         $at = new \DateTimeImmutable('2026-11-27 12:00:00.000+00:00');
         $odd = JobIdentifier::at($at, new Randomizer(new FixedEngine(["\x01\x23\x45\x67\x89\xab\xcd\xef"])));

@@ -21,4 +21,14 @@ return [
         'tomasvotruba/cognitive-complexity' => '1.2.0',
         'giorgiosironi/eris' => '1.2.1',
     ],
+    // Spec §13.4 (E-078): the instructions of the dispatch lane, in both
+    // modes, within 1% of tools/quality/devkit-instructions.json (ADR-020).
+    'performance' => [
+        'benchmarks' => [
+            'queue-dispatch' => ['script' => 'tools/quality/lane-dispatch.php'],
+        ],
+        'modes' => ['opcache', 'jit'],
+        'tolerance' => 0.01,
+        'instruction_baseline' => 'tools/quality/devkit-instructions.json',
+    ],
 ];

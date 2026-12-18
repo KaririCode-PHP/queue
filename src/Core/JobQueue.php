@@ -17,6 +17,8 @@ use KaririCode\Queue\Contract\QueueDriver;
 use KaririCode\Queue\Contract\WorkerEventHandler;
 use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Exception\DriverFailureException;
+use KaririCode\Queue\Exception\HandlerNotFoundException;
+use KaririCode\Queue\Exception\PushFailedException;
 use KaririCode\Queue\Exception\UnprocessableJobException;
 use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
@@ -69,7 +71,8 @@ use KaririCode\Queue\ValueObject\QueueTelemetry;
  * Code Block 4000–4099 and the Service Provider); ADR-013 (The Driver Owns
  * the Clock), ADR-014 (Inspection and Batch Progress in the Driver), ADR-015
  * (Monotonic Identifiers), ADR-016 (Context Propagation Through the
- * Envelope), ADR-018 (Retry by Category, after the Failure's Own Delay).
+ * Envelope), ADR-018 (Retry by Category, after the Failure's Own Delay),
+ * ADR-020 (The Dispatch Lane).
  *
  * Example:
  *
@@ -169,7 +172,7 @@ final class JobQueue
         } catch (\Throwable $throwable) {
             throw $throwable instanceof DriverFailureException
                 ? $throwable
-                : DriverFailureException::pushFailed($queue, $throwable);
+                : PushFailedException::onQueue($queue, $throwable);
         }
 
         $this->metrics?->recordLatency('queue.dispatch.duration', self::elapsedMs($start));
@@ -213,7 +216,7 @@ final class JobQueue
         } catch (\Throwable $throwable) {
             throw $throwable instanceof DriverFailureException
                 ? $throwable
-                : DriverFailureException::pushFailed($queue, $throwable);
+                : PushFailedException::onQueue($queue, $throwable);
         }
 
         $this->metrics?->increment('queue.batch_dispatched');
@@ -346,7 +349,7 @@ final class JobQueue
     private function resolveHandler(Job $job): JobHandler
     {
         return $this->handlers[$job::class]
-            ?? throw UnprocessableJobException::handlerNotFound($job::class);
+            ?? throw HandlerNotFoundException::forJobClass($job::class);
     }
 
     // ── Failure Handling ─────────────────────────────────────────────────

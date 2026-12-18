@@ -1,0 +1,14 @@
+{
+    "schema_version": "1.0",
+    "php_version": "8.4.28",
+    "lanes": {
+        "queue-dispatch/jit": {
+            "instructions": 7820752,
+            "ratio": null
+        },
+        "queue-dispatch/opcache": {
+            "instructions": 8292233,
+            "ratio": null
+        }
+    }
+}

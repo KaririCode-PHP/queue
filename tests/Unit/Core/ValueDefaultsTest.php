@@ -17,6 +17,7 @@ use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\ValueObject\DispatchOptions;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 /** What the value objects hold when a caller leaves an argument out, and where their ranges end. */
@@ -27,21 +28,24 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(RedisDriverOptions::class)]
 final class ValueDefaultsTest extends TestCase
 {
-    public function testANewBatchHasEveryJobPending(): void
+    #[Test]
+    public function aNewBatchHasEveryJobPending(): void
     {
         $progress = new BatchProgress(id: 'b-1', total: 3);
 
         self::assertSame([0, 0, 0, 3, false], [$progress->completed, $progress->failed, $progress->cancelled, $progress->pending, $progress->finished]);
     }
 
-    public function testAStatusCountsOnlyWhatItIsGiven(): void
+    #[Test]
+    public function aStatusCountsOnlyWhatItIsGiven(): void
     {
         $status = new QueueStatus(name: 'q', pending: 2, capturedAt: new \DateTimeImmutable());
 
         self::assertSame([0, 0, 2], [$status->processing, $status->failed, $status->total]);
     }
 
-    public function testAnEnvelopeStartsPendingWithThreeRetries(): void
+    #[Test]
+    public function anEnvelopeStartsPendingWithThreeRetries(): void
     {
         $now = new \DateTimeImmutable();
         $envelope = new JobEnvelope(job: new SampleJob(), id: JobIdentifier::at($now), createdAt: $now);
@@ -52,7 +56,8 @@ final class ValueDefaultsTest extends TestCase
         );
     }
 
-    public function testDispatchOptionsRefuseAnEmptyQueueName(): void
+    #[Test]
+    public function dispatchOptionsRefuseAnEmptyQueueName(): void
     {
         $this->expectException(InvalidInputException::class);
         $this->expectExceptionCode(4025);
@@ -61,7 +66,8 @@ final class ValueDefaultsTest extends TestCase
         new DispatchOptions(queue: '');
     }
 
-    public function testRedisOptionsDefaultsAndLowestValues(): void
+    #[Test]
+    public function redisOptionsDefaultsAndLowestValues(): void
     {
         $defaults = new RedisDriverOptions();
         $lowest = new RedisDriverOptions(prefix: 'x', leaseSeconds: 1, batchTtlSeconds: 1);
@@ -72,7 +78,8 @@ final class ValueDefaultsTest extends TestCase
 
     /** @param \Closure(): RedisDriverOptions $build */
     #[DataProvider('invalidRedisOptions')]
-    public function testRedisOptionsRefuseValuesOutOfRange(\Closure $build, string $field): void
+    #[Test]
+    public function redisOptionsRefuseValuesOutOfRange(\Closure $build, string $field): void
     {
         $this->expectException(InvalidConfigurationException::class);
         $this->expectExceptionCode(4001);

@@ -6,6 +6,7 @@ namespace KaririCode\Queue\Tests\Conformance;
 
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -45,7 +46,8 @@ final class DocumentationConformanceTest extends TestCase
     }
 
     #[DataProvider('sourceFiles')]
-    public function testTypesWithSideEffectsSayWhichOnes(string $path): void
+    #[Test]
+    public function typesWithSideEffectsSayWhichOnes(string $path): void
     {
         $source = (string) file_get_contents($path);
         $code = '';
@@ -74,7 +76,8 @@ final class DocumentationConformanceTest extends TestCase
     }
 
     #[DataProvider('sourceFiles')]
-    public function testTypesCitedByAnAdrReferenceIt(string $path): void
+    #[Test]
+    public function typesCitedByAnAdrReferenceIt(string $path): void
     {
         $name = basename($path, '.php');
         $adrs = glob(\dirname(__DIR__, 2) . '/docs/adr/ADR-*.md') ?: [];
@@ -106,7 +109,8 @@ final class DocumentationConformanceTest extends TestCase
      * thread-safety.
      */
     #[DataProvider('sourceFiles')]
-    public function testStatefulTypesStatePreconditionsAndThreadSafety(string $path): void
+    #[Test]
+    public function statefulTypesStatePreconditionsAndThreadSafety(string $path): void
     {
         $relative = substr($path, \strlen(\dirname(__DIR__, 2) . '/src') + 1, -4);
         /** @var class-string $type */

@@ -14,12 +14,14 @@ use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\Tests\Fixture\StopCounter;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(CancellationBridge::class)]
 final class CancellationBridgeTest extends TestCase
 {
-    public function testAlreadyCancelledTokenStopsImmediately(): void
+    #[Test]
+    public function alreadyCancelledTokenStopsImmediately(): void
     {
         $source = new CancellationSource();
         $source->cancel();
@@ -30,7 +32,8 @@ final class CancellationBridgeTest extends TestCase
         self::assertSame(1, $worker->stops);
     }
 
-    public function testCancellationStopsTheBoundWorker(): void
+    #[Test]
+    public function cancellationStopsTheBoundWorker(): void
     {
         $source = new CancellationSource();
         $worker = $this->spy();
@@ -41,7 +44,8 @@ final class CancellationBridgeTest extends TestCase
         self::assertSame(1, $worker->stops);
     }
 
-    public function testBlockingWorkerFinishesTheCurrentJobThenStops(): void
+    #[Test]
+    public function blockingWorkerFinishesTheCurrentJobThenStops(): void
     {
         $source = new CancellationSource();
         $driver = new FaultyDriver();

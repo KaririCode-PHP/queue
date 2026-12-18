@@ -20,6 +20,7 @@ use KaririCode\Queue\Tests\Fixture\TraceHeaderPropagator;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -52,19 +53,22 @@ final class ContextPropagationTest extends TestCase
         $this->queue->registerHandler(SampleJob::class, $this->handler);
     }
 
-    public function testDispatchCapturesTheCurrentContext(): void
+    #[Test]
+    public function dispatchCapturesTheCurrentContext(): void
     {
         $this->storage->store(CurrentTrace::class, new CurrentTrace(self::TRACE_A));
 
         self::assertSame(['traceparent' => self::TRACE_A], $this->queue->dispatch(new SampleJob())->context);
     }
 
-    public function testWithoutAContextNothingIsCarried(): void
+    #[Test]
+    public function withoutAContextNothingIsCarried(): void
     {
         self::assertSame([], $this->queue->dispatch(new SampleJob())->context);
     }
 
-    public function testABatchCarriesTheContextItWasDispatchedIn(): void
+    #[Test]
+    public function aBatchCarriesTheContextItWasDispatchedIn(): void
     {
         $this->storage->store(CurrentTrace::class, new CurrentTrace(self::TRACE_A));
 
@@ -76,7 +80,8 @@ final class ContextPropagationTest extends TestCase
         );
     }
 
-    public function testEachJobRunsInTheContextItWasDispatchedIn(): void
+    #[Test]
+    public function eachJobRunsInTheContextItWasDispatchedIn(): void
     {
         $this->dispatchUnder(self::TRACE_A);
         $this->dispatchUnder(self::TRACE_B);
@@ -86,7 +91,8 @@ final class ContextPropagationTest extends TestCase
         self::assertSame([self::TRACE_A, self::TRACE_B], $this->handler->seen);
     }
 
-    public function testTheWorkerClearsWhatAJobLeftBehind(): void
+    #[Test]
+    public function theWorkerClearsWhatAJobLeftBehind(): void
     {
         $this->dispatchUnder(self::TRACE_A);
 
@@ -95,7 +101,8 @@ final class ContextPropagationTest extends TestCase
         self::assertSame([], $this->storage->values, 'neither the trace nor the tenant the job stored survive it');
     }
 
-    public function testTheFiberWorkerClearsInsideEachJobsFiber(): void
+    #[Test]
+    public function theFiberWorkerClearsInsideEachJobsFiber(): void
     {
         $this->dispatchUnder(self::TRACE_A);
         $this->dispatchUnder(self::TRACE_B);
@@ -106,7 +113,8 @@ final class ContextPropagationTest extends TestCase
         self::assertSame([], $this->storage->values);
     }
 
-    public function testTheEventLoopWorkerClearsAfterEachJob(): void
+    #[Test]
+    public function theEventLoopWorkerClearsAfterEachJob(): void
     {
         $this->dispatchUnder(self::TRACE_A);
         $loop = new LoopDriver();
@@ -118,7 +126,8 @@ final class ContextPropagationTest extends TestCase
         self::assertSame([], $this->storage->values);
     }
 
-    public function testRunningAJobInlineLeavesTheScopeToTheCaller(): void
+    #[Test]
+    public function runningAJobInlineLeavesTheScopeToTheCaller(): void
     {
         $this->dispatchUnder(self::TRACE_A);
 

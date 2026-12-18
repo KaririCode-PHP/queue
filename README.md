@@ -6,6 +6,7 @@
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![ARFA](https://img.shields.io/badge/ARFA-1.3%20level%201-blue)](#conformance)
 [![ASVS](https://img.shields.io/badge/ASVS-5.0%20level%201-blue)](SECURITY.md)
+[![Spec](https://img.shields.io/badge/Spec-4.8.1-blue)](https://github.com/KaririCode-PHP/specification/releases/tag/v4.8.1)
 
 Job queue with memory and Redis drivers, a middleware pipeline, fiber workers, batches and dead letters.
 
@@ -29,6 +30,7 @@ the store only when it is acknowledged, dead-lettered or pushed again.
 - [Service provider](#service-provider)
 - [Limits](#limits)
 - [Errors](#errors)
+- [Upgrading from 5.x](#upgrading-from-5x)
 - [Conformance](#conformance)
 - [Compatibility](#compatibility)
 - [Development](#development)
@@ -304,7 +306,7 @@ Both serializers rebuild the job with `unserialize()`, always passing
 or any class when you list none, which is the default. When anything other
 than your application can write to the backend, sign the payloads
 (HMAC-SHA256, verified before decoding) and list the job classes. A forged or altered payload fails with
-`MalformedPayloadException` 4042 before any object is created.
+`SignatureMismatchException` 4042, a `MalformedPayloadException`, before any object is created.
 
 ## Observability
 
@@ -365,52 +367,88 @@ the container when they are bound.
 
 ## Errors
 
-Every exception implements one family of kariricode/contract:
-`Configuration` for what a retry cannot fix, `Runtime` for a fault that may
-pass, `Protocol` for stored bytes that do not decode, `Validation` for input
-the caller can correct. Codes are in block 4000–4099 (prefix QU, ADR-012),
-and messages start with `[QU_<code>]`.
+Each failure is a final class on the base of its family in
+kariricode/exception, built only by its named constructors, one per rule
+(ADR-019). The family says who must act (KaririCode Specification 4.8.1
+§8.4): `Validation` for input the request's caller corrects, `Runtime` for
+a backend or for data from the store, which a later call may get past,
+`Configuration` for what only a change of the application's code or
+configuration fixes. Codes are in block 4000–4099 (prefix QU, ADR-012), and
+messages start with `[QU_<code>]`.
 
-| Code | Exception | When |
-|---|---|---|
-| 4001 | `InvalidConfigurationException` | a configuration value, Redis option or inspection page out of range |
-| 4010 | `DriverFailureException` (Runtime) | a push, or a dead-letter write, failed |
-| 4011 | `DriverFailureException` (Runtime) | a pop failed, or met a payload that does not decode |
-| 4012 | `DriverFailureException` (Runtime) | an acknowledgement failed |
-| 4014 | `DriverFailureException` (Runtime) | a count, flush or inspection failed |
-| 4015 | `DriverFailureException` (Runtime) | Redis rejected a Lua script |
-| 4016 | `MalformedPayloadException` (Protocol) | batch counts that do not add up |
-| 4017 | `DriverFailureException` (Runtime) | Redis aborted a transaction |
-| 4020 | `UnprocessableJobException` | no handler for the job's class |
-| 4023 | `UnprocessableJobException` | a failure classified as permanent |
-| 4024 | `InvalidInputException` (Validation) | a job identifier that is not an RFC 9562 UUID |
-| 4025 | `InvalidInputException` (Validation) | dispatch options out of range |
-| 4033 | `WorkerMisuseException` | a job suspended its fiber outside `cooperate()` (the cause of 4023) |
-| 4040 | `SerializerMisuseException` | a job that cannot be encoded |
-| 4041 | `MalformedPayloadException` (Protocol) | a payload that does not decode to an allowed envelope |
-| 4042 | `MalformedPayloadException` (Protocol) | a missing or wrong signature |
-| 4043 | `SerializerMisuseException` | a signing key under 32 bytes |
+| Code | Class | Family | Named constructors |
+|---|---|---|---|
+| 4001 | `InvalidConfigurationException` | Configuration | `blank()`, `negative()`, `notPositive()`, `belowOne()` (each names the setting), `sleepRangeInverted()` |
+| 4010 | `PushFailedException` | Runtime | `onQueue()`: a push, or a dead-letter write |
+| 4011 | `PopFailedException` | Runtime | `onQueue()`: a pop, or a payload that does not decode |
+| 4012 | `AcknowledgeFailedException` | Runtime | `forJob()` |
+| 4014 | `OperationFailedException` | Runtime | `onQueue()`: a count, flush, inspection, move or batch |
+| 4015 | `ScriptFailedException` | Runtime | `errorReply()`: a Lua script Redis rejected |
+| 4016 | `InconsistentBatchException` | Runtime | `countsDoNotAddUp()` |
+| 4017 | `TransactionFailedException` | Runtime | `aborted()`: a transaction Redis aborted |
+| 4020 | `HandlerNotFoundException` | Configuration | `forJobClass()` |
+| 4023 | `PermanentFailureException` | Configuration | `ofJob()`: a failure no retry helps |
+| 4024 | `InvalidIdentifierException` | Validation | `notUuid()` |
+| 4025 | `InvalidDispatchOptionException` | Configuration | `blank()`, `negative()` (each names the option) |
+| 4033 | `WorkerMisuseException` | Configuration | `foreignSuspension()` (the cause of 4023) |
+| 4040 | `EncodeFailedException` | Configuration | `ofJob()` |
+| 4041 | `DecodeFailedException` | Runtime | one per rule a payload breaks: `notJson()`, `notAnObject()`, `fieldNotString()`, … |
+| 4042 | `SignatureMismatchException` | Runtime | `missing()`, `invalid()` |
+| 4043 | `WeakSigningKeyException` | Configuration | `belowMinimum()`: a key under 32 bytes |
+
+A message names a queue, an operation, a setting or a job class, which the
+application or this package defines; it never repeats a job or batch
+identifier, a rejected value or what Redis reported (E-047). Those are
+typed data: `$jobId`, `$batchId`, `$value`, `$redisError`, and so on. A
+cause is chained, never repeated. `QueueException` takes every failure, and
+`DriverFailureException` (4010–4017), `InvalidInputException` (4024, 4025),
+`MalformedPayloadException` (4016, 4041, 4042), `SerializerMisuseException`
+(4040, 4043) and `UnprocessableJobException` (4020, 4023) are interfaces of
+their codes.
+
+## Upgrading from 5.x
+
+The codes keep their numbers. A `catch` of a 5.x class keeps working: each
+became an interface of the codes it carried. Four codes change family
+(ADR-012, amendment): 4016, 4041 and 4042 are `Runtime` (were `Protocol`),
+and 4025 is `Configuration` (was `Validation`).
+
+| 5.x | 6.0.0 |
+|---|---|
+| `InvalidConfigurationException::invalidValue($field, $rule)` | `InvalidConfigurationException::blank($setting)`, `::negative($setting)`, `::notPositive($setting)`, `::belowOne($setting)`, `::sleepRangeInverted()` |
+| `DriverFailureException::pushFailed()`, `popFailed()`, `acknowledgeFailed()`, `operationFailed()` | `PushFailedException::onQueue()`, `PopFailedException::onQueue()`, `AcknowledgeFailedException::forJob()`, `OperationFailedException::onQueue()` |
+| `DriverFailureException::scriptFailed($operation, $queue, $error)`, `transactionFailed(...)` | `ScriptFailedException::errorReply(..., $redisError)`, `TransactionFailedException::aborted(..., $redisError)`; `$redisError` is data, not text |
+| `MalformedPayloadException::inconsistentBatch()` | `InconsistentBatchException::countsDoNotAddUp()` |
+| `MalformedPayloadException::decodeFailed($reason)` | a named constructor of `DecodeFailedException` per rule |
+| `MalformedPayloadException::signatureMismatch()` | `SignatureMismatchException::missing()` or `::invalid()` |
+| `UnprocessableJobException::handlerNotFound()`, `permanentFailure()` | `HandlerNotFoundException::forJobClass()`, `PermanentFailureException::ofJob()` |
+| `InvalidInputException::invalidIdentifier()`, `invalidDispatchOption($field, $rule)` | `InvalidIdentifierException::notUuid()`, `InvalidDispatchOptionException::blank($option)` or `::negative($option)` |
+| `SerializerMisuseException::encodeFailed()`, `weakSigningKey()` | `EncodeFailedException::ofJob()`, `WeakSigningKeyException::belowMinimum()` |
+
+Code that read an identifier, a rule or Redis's text out of a message reads
+the typed data instead.
 
 ## Conformance
 
-This revision declares KaririCode Specification 4.6.0, ARFA 1.3 level 1 and ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`). Its quality record, measured on the CI run of the revision, is [QD-V460-COMPLIANCE](docs/quality/QD-V460-COMPLIANCE.md); the records of earlier versions stay in [docs/quality](docs/quality).
+This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`). Its quality record, measured on the CI run of the revision, is [QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md); the records of earlier versions stay in [docs/quality](docs/quality).
 
 | Standard | Declared in `composer.json` |
 |---|---|
-| KaririCode Specification | 4.6.0 |
+| KaririCode Specification | 4.8.1 |
 | ARFA | 1.3, level 1 |
 | OWASP ASVS | 5.0, level 1 |
 | Error codes | QU 4000–4099 |
 
 ## Compatibility
 
-The 60 public types tagged `@api` are covered: within 5.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 2 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
+The 76 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 2 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
 
 ## Development
 
-The quality gates run through KaririCode Devkit (`kcode` 1.8.0), with
-the configs committed at the root; the package has no `require-dev`,
-Docker or Makefile.
+The quality gates run through KaririCode Devkit (`kcode` 1.9.0), with
+the configs committed at the root; `require-dev` holds only the optional
+integrations (kariricode/async, kariricode/eventloop, psr/event-dispatcher),
+and there is no Docker or Makefile.
 
 ```bash
 composer install     # the runtime dependencies, from composer.lock
@@ -418,12 +456,14 @@ kcode init           # the toolchain pinned in devkit.php, into .kcode/
 composer check       # style, PHPStan, Psalm, complexity, the suites, mutation
 composer security    # validate, audit of both locks, secret scan
 composer sbom        # CycloneDX 1.5 to sbom.cdx.json
+composer perf-cachegrind  # the queue-dispatch lane against its baseline (Valgrind; ADR-020)
 ```
 
 ## Documentation
 
 - [SPEC-001](docs/spec/SPEC-001-queue-component.md): the normative behaviour.
 - [ADRs](docs/adr/): the decisions behind it.
+- [QD-V480-COMPLIANCE: kariricode/queue](docs/quality/QD-V480-COMPLIANCE.md)
 - [QD-V460-COMPLIANCE: kariricode/queue](docs/quality/QD-V460-COMPLIANCE.md)
 - [Quality report](docs/quality/QD-V433-COMPLIANCE.md): the gates and their numbers.
 - [CHANGELOG](CHANGELOG.md), [SECURITY](SECURITY.md), [CONTRIBUTING](CONTRIBUTING.md).

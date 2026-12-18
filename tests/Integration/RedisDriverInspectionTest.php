@@ -11,6 +11,7 @@ use KaririCode\Queue\Core\Driver\RedisDriverOptions;
 use KaririCode\Queue\Core\QueueStatus;
 use KaririCode\Queue\Tests\Unit\Core\Driver\QueueInspectorContractTestCase;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 
 /**
  * The inspector contract against a real Redis: the Lua scripts, the batch
@@ -58,7 +59,8 @@ final class RedisDriverInspectionTest extends QueueInspectorContractTestCase
         return new RedisDriver($this->redis, options: new RedisDriverOptions(prefix: $this->prefix));
     }
 
-    public function testBatchRecordsExpire(): void
+    #[Test]
+    public function batchRecordsExpire(): void
     {
         $driver = new RedisDriver($this->redis, options: new RedisDriverOptions(prefix: $this->prefix, batchTtlSeconds: 120));
         $driver->pushBatch('q', [new \KaririCode\Queue\Core\JobEnvelope(job: new \KaririCode\Queue\Tests\Fixture\SampleJob(), id: \KaririCode\Queue\Core\JobIdentifier::at(new \DateTimeImmutable()), createdAt: new \DateTimeImmutable(), batchId: 'b-ttl')]);
@@ -69,7 +71,8 @@ final class RedisDriverInspectionTest extends QueueInspectorContractTestCase
         self::assertLessThanOrEqual(120, $ttl);
     }
 
-    public function testTheDispatchContextSurvivesTheStore(): void
+    #[Test]
+    public function theDispatchContextSurvivesTheStore(): void
     {
         $storage = new \KaririCode\Queue\Tests\Fixture\InMemoryContextStorage();
         $storage->store(\KaririCode\Queue\Tests\Fixture\CurrentTrace::class, new \KaririCode\Queue\Tests\Fixture\CurrentTrace('00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01'));

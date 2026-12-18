@@ -10,11 +10,13 @@ use KaririCode\Queue\Core\Driver\MemoryDriver;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Exception\DriverFailureException;
+use KaririCode\Queue\Exception\PushFailedException;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\ValueObject\DispatchOptions;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(JobQueue::class)]
@@ -22,7 +24,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(BatchProgress::class)]
 final class JobQueueBatchTest extends TestCase
 {
-    public function testABatchIsFollowedFromDispatchToItsEnd(): void
+    #[Test]
+    public function aBatchIsFollowedFromDispatchToItsEnd(): void
     {
         $queue = new JobQueue(new MemoryDriver());
         $queue->registerHandler(SampleJob::class, new ScriptedHandler(failuresBeforeSuccess: 1));
@@ -42,7 +45,8 @@ final class JobQueueBatchTest extends TestCase
         self::assertSame(1, $queue->status()->failed, 'status counts the dead letter instead of reporting 0');
     }
 
-    public function testABatchThatTheDriverCannotStoreIsADriverFailure(): void
+    #[Test]
+    public function aBatchThatTheDriverCannotStoreIsADriverFailure(): void
     {
         $driver = new FaultyDriver();
         $queue = new JobQueue($driver);
@@ -57,7 +61,7 @@ final class JobQueueBatchTest extends TestCase
             self::assertSame($refused, $e->getPrevious(), 'the cause is chained');
         }
 
-        $original = DriverFailureException::pushFailed('default', $refused);
+        $original = PushFailedException::onQueue('default', $refused);
         $driver->pushError = $original;
 
         try {

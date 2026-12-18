@@ -13,12 +13,14 @@ use KaririCode\Queue\Integration\PromiseDispatcher;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(PromiseDispatcher::class)]
 final class PromiseDispatcherTest extends TestCase
 {
-    public function testResolvesWithTheEnvelopeOnceEnqueued(): void
+    #[Test]
+    public function resolvesWithTheEnvelopeOnceEnqueued(): void
     {
         $loop = new LoopDriver();
         $driver = new FaultyDriver();
@@ -34,7 +36,8 @@ final class PromiseDispatcherTest extends TestCase
         self::assertSame(1, $driver->size('default'));
     }
 
-    public function testRejectsWhenTheDriverFails(): void
+    #[Test]
+    public function rejectsWhenTheDriverFails(): void
     {
         $loop = new LoopDriver();
         $driver = new FaultyDriver();
@@ -50,7 +53,8 @@ final class PromiseDispatcherTest extends TestCase
         self::assertInstanceOf(DriverFailureException::class, $caught);
     }
 
-    public function testABatchResolvesWithWhatWasDispatched(): void
+    #[Test]
+    public function aBatchResolvesWithWhatWasDispatched(): void
     {
         $loop = new LoopDriver();
         $driver = new FaultyDriver();

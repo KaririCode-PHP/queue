@@ -21,6 +21,7 @@ use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(EventDispatchBridge::class)]
@@ -31,7 +32,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(WorkerStarted::class)]
 final class EventDispatchBridgeTest extends TestCase
 {
-    public function testEveryLifecycleStepReachesThePsr14Dispatcher(): void
+    #[Test]
+    public function everyLifecycleStepReachesThePsr14Dispatcher(): void
     {
         $dispatcher = new RecordingDispatcher();
         $bridge = new EventDispatchBridge($dispatcher);
@@ -54,7 +56,8 @@ final class EventDispatchBridgeTest extends TestCase
         self::assertSame('mail', $dispatched->queueName);
     }
 
-    public function testAStoppedWorkerAndAnEmptyQueueDispatchNothing(): void
+    #[Test]
+    public function aStoppedWorkerAndAnEmptyQueueDispatchNothing(): void
     {
         $dispatcher = new RecordingDispatcher();
         $bridge = new EventDispatchBridge($dispatcher);

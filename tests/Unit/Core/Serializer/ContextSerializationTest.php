@@ -12,6 +12,7 @@ use KaririCode\Queue\Core\Serializer\SignedJobSerializer;
 use KaririCode\Queue\Exception\MalformedPayloadException;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(JsonJobSerializer::class)]
@@ -23,7 +24,8 @@ final class ContextSerializationTest extends TestCase
         'tracestate' => 'congo=t61rcWkgMzE',
     ];
 
-    public function testContextHeadersSurviveJsonAndSignedPayloads(): void
+    #[Test]
+    public function contextHeadersSurviveJsonAndSignedPayloads(): void
     {
         foreach ([new JsonJobSerializer(), new SignedJobSerializer(new JsonJobSerializer(), str_repeat('k', 32))] as $serializer) {
             $restored = $serializer->deserialize($serializer->serialize(self::envelope()));
@@ -32,7 +34,8 @@ final class ContextSerializationTest extends TestCase
         }
     }
 
-    public function testAHeaderValueMustBeAString(): void
+    #[Test]
+    public function aHeaderValueMustBeAString(): void
     {
         $serializer = new JsonJobSerializer();
         $data = json_decode($serializer->serialize(self::envelope()), true, flags: JSON_THROW_ON_ERROR);

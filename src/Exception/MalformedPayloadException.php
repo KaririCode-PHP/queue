@@ -4,52 +4,36 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Exception;
 
-use KaririCode\Exception\ProtocolException;
+// ── Exception: MalformedPayloadException ─────────────────────────────
+// Data from the store the queue cannot use (codes 4016, 4041, 4042).
+// ─────────────────────────────────────────────────────────────────────
 
 /**
- * Stored data cannot be read back: a payload that does not decode to an
- * allowed job, a signature that does not match, batch counts that do not
- * add up. Retrying reads the same bytes, so drivers quarantine such a
- * payload instead of delivering it again.
+ * A batch whose counts do not add up, a payload that does not decode, or
+ * one whose signature does not match. The data comes from a dependency, so
+ * all are Runtime (E-075).
  *
- * ARFA 1.3: P5. Spec V4.3.3: final, a kariricode/contract Protocol
- * failure, built by named constructors. What the decoder reported is
- * chained, never repeated: it may hold payload bytes (E-047).
+ * Implemented by the final failures DecodeFailedException (QU_4041),
+ * InconsistentBatchException (QU_4016), SignatureMismatchException
+ * (QU_4042). Since 6.0.0 it is an interface: each failure is its own final
+ * class (ADR-019), and a catch of this name keeps working.
  *
- * Preconditions: none.
+ * Preconditions: implemented only by the final exceptions of this
+ * namespace.
  *
- * Thread-safety: an exception belongs to the call that threw it.
+ * Thread-safety: an interface.
  *
  * Side effects: none.
  *
  * Example:
  *
- *     $serializer->deserialize('{"id":');   // MalformedPayloadException 4041
+ *     try { $envelope = $serializer->deserialize($payload); } catch (MalformedPayloadException $e) { $quarantine($payload); }
  *
- * References: KaririCode Spec V4.3.3 §8.4, E-047; ADR-009; ADR-010;
- * ADR-012; ADR-014.
+ * References: KaririCode Specification 4.8.1 §8.4; ADR-010, ADR-014; ADR-012,
+ * ADR-019.
  *
  * @see https://github.com/KaririCode-PHP/exception/blob/main/CODE-BLOCKS.md
  *
  * @api
  */
-final class MalformedPayloadException extends ProtocolException
-{
-    public static function inconsistentBatch(string $batchId): self
-    {
-        return new self(QuCode::InconsistentBatch, sprintf('Batch %s has progress counts that do not add up.', self::quote($batchId)));
-    }
-
-    /**
-     * @param string $reason what is wrong, in this package's words
-     */
-    public static function decodeFailed(string $reason, ?\Throwable $previous = null): self
-    {
-        return new self(errorCode: QuCode::DecodeFailed, message: sprintf('The job payload cannot be decoded: %s.', $reason), previous: $previous);
-    }
-
-    public static function signatureMismatch(): self
-    {
-        return new self(QuCode::SignatureMismatch, 'The payload signature is missing or invalid; the job was not decoded.');
-    }
-}
+interface MalformedPayloadException extends QueueException {}

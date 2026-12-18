@@ -51,15 +51,15 @@ final readonly class QueueConfiguration
         public float $workerDrainTimeoutSeconds = 30.0,
     ) {
         match (true) {
-            $name === '' => throw InvalidConfigurationException::invalidValue('name', 'must not be empty'),
-            $defaultMaxRetries < 0 => throw InvalidConfigurationException::invalidValue('defaultMaxRetries', 'must be >= 0'),
-            $workerMinSleepMs <= 0.0 => throw InvalidConfigurationException::invalidValue('workerMinSleepMs', 'must be > 0'),
-            $workerMaxSleepMs < $workerMinSleepMs => throw InvalidConfigurationException::invalidValue('workerMaxSleepMs', 'must be >= workerMinSleepMs'),
-            $workerMemoryLimitMb <= 0 => throw InvalidConfigurationException::invalidValue('workerMemoryLimitMb', 'must be > 0'),
-            $jobTimeoutSeconds < 0.0 => throw InvalidConfigurationException::invalidValue('jobTimeoutSeconds', 'must be >= 0 (0 disables the timeout)'),
-            $workerBackoffMultiplier < 1.0 => throw InvalidConfigurationException::invalidValue('workerBackoffMultiplier', 'must be >= 1'),
-            $workerConcurrency < 1 => throw InvalidConfigurationException::invalidValue('workerConcurrency', 'must be >= 1'),
-            $workerDrainTimeoutSeconds < 0.0 => throw InvalidConfigurationException::invalidValue('workerDrainTimeoutSeconds', 'must be >= 0'),
+            $name === '' => throw InvalidConfigurationException::blank('name'),
+            $defaultMaxRetries < 0 => throw InvalidConfigurationException::negative('defaultMaxRetries'),
+            $workerMinSleepMs <= 0.0 => throw InvalidConfigurationException::notPositive('workerMinSleepMs'),
+            $workerMaxSleepMs < $workerMinSleepMs => throw InvalidConfigurationException::sleepRangeInverted(),
+            $workerMemoryLimitMb <= 0 => throw InvalidConfigurationException::notPositive('workerMemoryLimitMb'),
+            $jobTimeoutSeconds < 0.0 => throw InvalidConfigurationException::negative('jobTimeoutSeconds'),
+            $workerBackoffMultiplier < 1.0 => throw InvalidConfigurationException::belowOne('workerBackoffMultiplier'),
+            $workerConcurrency < 1 => throw InvalidConfigurationException::belowOne('workerConcurrency'),
+            $workerDrainTimeoutSeconds < 0.0 => throw InvalidConfigurationException::negative('workerDrainTimeoutSeconds'),
             default => null,
         };
     }

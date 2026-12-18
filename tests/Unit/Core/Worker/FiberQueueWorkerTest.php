@@ -18,6 +18,7 @@ use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(FiberQueueWorker::class)]
@@ -26,7 +27,8 @@ final class FiberQueueWorkerTest extends TestCase
 {
     use ReadsMetrics;
 
-    public function testEachJobRunsInsideAFiber(): void
+    #[Test]
+    public function eachJobRunsInsideAFiber(): void
     {
         $insideFiber = [];
         [$driver, $manager] = $this->queue(3, static function () use (&$insideFiber): void {
@@ -41,7 +43,8 @@ final class FiberQueueWorkerTest extends TestCase
         self::assertSame(0, $driver->size('default'));
     }
 
-    public function testCooperatingJobsInterleave(): void
+    #[Test]
+    public function cooperatingJobsInterleave(): void
     {
         $trace = [];
         $fibers = new JobFibers();
@@ -57,7 +60,8 @@ final class FiberQueueWorkerTest extends TestCase
         self::assertSame(['job-0:1', 'job-1:1', 'job-0:2', 'job-1:2'], $trace);
     }
 
-    public function testBusyQueueIsNotThrottledByThePollInterval(): void
+    #[Test]
+    public function busyQueueIsNotThrottledByThePollInterval(): void
     {
         [$driver, $manager] = $this->queue(40);
         $worker = new FiberQueueWorker($manager, new QueueConfiguration(workerConcurrency: 4, workerMinSleepMs: 200.0, workerMaxSleepMs: 200.0));
@@ -70,7 +74,8 @@ final class FiberQueueWorkerTest extends TestCase
         self::assertLessThan(0.5, microtime(true) - $start, 'the old loop slept 200 ms per batch of 4: >= 1.8 s');
     }
 
-    public function testForeignSuspensionFailsTheJobPermanentlyInsteadOfHoldingASlot(): void
+    #[Test]
+    public function foreignSuspensionFailsTheJobPermanentlyInsteadOfHoldingASlot(): void
     {
         $metrics = new InMemoryMetricsCollector();
         $driver = new FaultyDriver();
@@ -90,7 +95,8 @@ final class FiberQueueWorkerTest extends TestCase
         self::assertSame(1, self::counter($metrics, 'queue.fiber_worker.foreign_suspension'));
     }
 
-    public function testCooperateIsANoOpOutsideWorkerFibers(): void
+    #[Test]
+    public function cooperateIsANoOpOutsideWorkerFibers(): void
     {
         $fibers = new JobFibers();
         $fibers->cooperate();
@@ -106,7 +112,8 @@ final class FiberQueueWorkerTest extends TestCase
         self::assertSame('finished without suspending', $foreign->getReturn());
     }
 
-    public function testDrainAbandonsJobsThatNeverFinish(): void
+    #[Test]
+    public function drainAbandonsJobsThatNeverFinish(): void
     {
         $metrics = new InMemoryMetricsCollector();
         $fibers = new JobFibers();
@@ -124,7 +131,8 @@ final class FiberQueueWorkerTest extends TestCase
         self::assertSame(1, self::counter($metrics, 'queue.fiber_worker.abandoned'));
     }
 
-    public function testSurvivesTransientDriverFaults(): void
+    #[Test]
+    public function survivesTransientDriverFaults(): void
     {
         [$driver, $manager, $handler] = $this->queue(1);
         $driver->popFailures = 2;
@@ -134,7 +142,8 @@ final class FiberQueueWorkerTest extends TestCase
         self::assertSame(1, $handler->calls);
     }
 
-    public function testAnotherWorkersFibersDoNotCooperateHere(): void
+    #[Test]
+    public function anotherWorkersFibersDoNotCooperateHere(): void
     {
         $theirs = new JobFibers();
         $ran = [];
@@ -151,7 +160,8 @@ final class FiberQueueWorkerTest extends TestCase
         self::assertNotSame($theirs, $worker->jobFibers);
     }
 
-    public function testAJobCanStopTheWorker(): void
+    #[Test]
+    public function aJobCanStopTheWorker(): void
     {
         $driver = new FaultyDriver();
         $manager = new JobQueue($driver);
@@ -169,7 +179,8 @@ final class FiberQueueWorkerTest extends TestCase
         self::assertSame(1, $driver->size('default'), 'no job is taken after stop()');
     }
 
-    public function testAFiberThatEndsInAnErrorIsCountedAndForgotten(): void
+    #[Test]
+    public function aFiberThatEndsInAnErrorIsCountedAndForgotten(): void
     {
         $metrics = new InMemoryMetricsCollector();
         $storage = new class implements ContextStorage {
@@ -203,7 +214,8 @@ final class FiberQueueWorkerTest extends TestCase
         self::assertCount(1, $driver->acknowledged, 'the job itself was done');
     }
 
-    public function testAFiberErrorWithNothingObservingStillEndsTheFiber(): void
+    #[Test]
+    public function aFiberErrorWithNothingObservingStillEndsTheFiber(): void
     {
         $storage = new class implements ContextStorage {
             #[\Override]
@@ -231,7 +243,8 @@ final class FiberQueueWorkerTest extends TestCase
         self::assertSame(0, $worker->activeFiberCount);
     }
 
-    public function testAJobThatSuspendsAgainAfterItsFailureIsAbandoned(): void
+    #[Test]
+    public function aJobThatSuspendsAgainAfterItsFailureIsAbandoned(): void
     {
         $metrics = new InMemoryMetricsCollector();
         $driver = new FaultyDriver();
@@ -254,7 +267,8 @@ final class FiberQueueWorkerTest extends TestCase
         self::assertSame(1, $driver->status('default')->processing, 'left reserved: a driver with leases delivers it again');
     }
 
-    public function testMaxJobsCountsTheJobsOfEachRun(): void
+    #[Test]
+    public function maxJobsCountsTheJobsOfEachRun(): void
     {
         [$driver, $manager, $handler] = $this->queue(5);
         $worker = new FiberQueueWorker($manager, new QueueConfiguration(workerConcurrency: 1, workerMinSleepMs: 1.0, workerMaxSleepMs: 1.0));
@@ -267,14 +281,16 @@ final class FiberQueueWorkerTest extends TestCase
         self::assertSame(1, $driver->size('default'));
     }
 
-    public function testTheWorkerIdNamesItsKind(): void
+    #[Test]
+    public function theWorkerIdNamesItsKind(): void
     {
         [, $manager] = $this->queue(0);
 
         self::assertMatchesRegularExpression('/^fiber-worker-[0-9a-f]{8}$/', (new FiberQueueWorker($manager))->workerId);
     }
 
-    public function testIdleCyclesBackOffFromTheMinimumInterval(): void
+    #[Test]
+    public function idleCyclesBackOffFromTheMinimumInterval(): void
     {
         [$driver, $manager, $handler] = $this->queue(1);
         $driver->popFailures = 3; // three idle cycles: 10, 20 and 40 ms of sleep
@@ -289,7 +305,8 @@ final class FiberQueueWorkerTest extends TestCase
         self::assertLessThan(0.5, $elapsed);
     }
 
-    public function testCooperatingJobsAreNotThrottledByThePollInterval(): void
+    #[Test]
+    public function cooperatingJobsAreNotThrottledByThePollInterval(): void
     {
         $fibers = new JobFibers();
         /** @var FiberQueueWorker|null $worker set below, before the worker runs the job */
@@ -309,7 +326,8 @@ final class FiberQueueWorkerTest extends TestCase
         self::assertLessThan(0.5, microtime(true) - $start, 'resuming is work: twenty turns, no sleep');
     }
 
-    public function testAtConcurrencyOneJobsRunOneAfterAnotherUntilStopped(): void
+    #[Test]
+    public function atConcurrencyOneJobsRunOneAfterAnotherUntilStopped(): void
     {
         $trace = [];
         $fibers = new JobFibers();
@@ -335,7 +353,8 @@ final class FiberQueueWorkerTest extends TestCase
         self::assertSame([1, 1, 2], [$snapshot->counters['queue.fiber_worker.started'] ?? 0, $snapshot->counters['queue.fiber_worker.stopped'] ?? 0, $snapshot->gauges['queue.fiber_worker.jobs_processed'] ?? 0]);
     }
 
-    public function testTheDrainLetsAYieldingJobFinish(): void
+    #[Test]
+    public function theDrainLetsAYieldingJobFinish(): void
     {
         $fibers = new JobFibers();
         [, $manager] = $this->queue(1, static function () use ($fibers): void {
@@ -352,7 +371,8 @@ final class FiberQueueWorkerTest extends TestCase
         self::assertArrayNotHasKey('queue.fiber_worker.abandoned', $metrics->snapshot()->counters);
     }
 
-    public function testEveryFailurePathWorksWithNothingObserving(): void
+    #[Test]
+    public function everyFailurePathWorksWithNothingObserving(): void
     {
         $fibers = new JobFibers();
         [$driver, $manager] = $this->queue(3, static function (JobEnvelope $envelope) use ($fibers): void {

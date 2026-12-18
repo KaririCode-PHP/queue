@@ -12,6 +12,7 @@ use KaririCode\Queue\Tests\Fixture\ManualClock;
 use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(DeduplicationMiddleware::class)]
@@ -19,7 +20,8 @@ final class DeduplicationMiddlewareTest extends TestCase
 {
     use ReadsMetrics;
 
-    public function testFailedAttemptDoesNotBlockTheRetryOfTheSameJob(): void
+    #[Test]
+    public function failedAttemptDoesNotBlockTheRetryOfTheSameJob(): void
     {
         $middleware = new DeduplicationMiddleware();
         $envelope = $this->envelope();
@@ -41,7 +43,8 @@ final class DeduplicationMiddlewareTest extends TestCase
         self::assertSame(2, $runs);
     }
 
-    public function testCompletedJobIsSkippedWithinTheTtl(): void
+    #[Test]
+    public function completedJobIsSkippedWithinTheTtl(): void
     {
         $metrics = new InMemoryMetricsCollector();
         $middleware = new DeduplicationMiddleware(metrics: $metrics);
@@ -58,7 +61,8 @@ final class DeduplicationMiddlewareTest extends TestCase
         self::assertSame(1, self::counter($metrics, 'queue.job.deduplicated'));
     }
 
-    public function testDedupKeyCollapsesLogicalDuplicates(): void
+    #[Test]
+    public function dedupKeyCollapsesLogicalDuplicates(): void
     {
         $middleware = new DeduplicationMiddleware();
         $runs = 0;
@@ -72,7 +76,8 @@ final class DeduplicationMiddlewareTest extends TestCase
         self::assertSame(1, $runs);
     }
 
-    public function testEntriesExpireAfterTheTtl(): void
+    #[Test]
+    public function entriesExpireAfterTheTtl(): void
     {
         $middleware = new DeduplicationMiddleware(ttlSeconds: 0.05, clock: $clock = new ManualClock());
         $envelope = $this->envelope();
@@ -88,7 +93,8 @@ final class DeduplicationMiddlewareTest extends TestCase
         self::assertSame(2, $runs);
     }
 
-    public function testDuplicateArrivingWhileTheOriginalRunsIsSkipped(): void
+    #[Test]
+    public function duplicateArrivingWhileTheOriginalRunsIsSkipped(): void
     {
         $middleware = new DeduplicationMiddleware();
         $envelope = $this->envelope();
@@ -103,7 +109,8 @@ final class DeduplicationMiddlewareTest extends TestCase
         self::assertSame(0, $innerRuns);
     }
 
-    public function testDistinctJobsWithoutAKeyAreNotDuplicates(): void
+    #[Test]
+    public function distinctJobsWithoutAKeyAreNotDuplicates(): void
     {
         $middleware = new DeduplicationMiddleware();
         $runs = 0;
@@ -117,7 +124,8 @@ final class DeduplicationMiddlewareTest extends TestCase
         self::assertSame(4, $runs, 'without a key, or with an empty one, the job ID is the key');
     }
 
-    public function testAnEntryExpiresExactlyAtTheTtl(): void
+    #[Test]
+    public function anEntryExpiresExactlyAtTheTtl(): void
     {
         $middleware = new DeduplicationMiddleware(ttlSeconds: 10.0, clock: $clock = new ManualClock('2026-11-27 12:00:00.000000'));
         $envelope = $this->envelope();

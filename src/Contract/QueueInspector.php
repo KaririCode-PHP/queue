@@ -7,6 +7,7 @@ namespace KaririCode\Queue\Contract;
 use KaririCode\Queue\Core\BatchProgress;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\QueueStatus;
+use KaririCode\Queue\Exception\InvalidConfigurationException;
 
 /**
  * Read and administer what a queue store holds: waiting jobs, dead letters,

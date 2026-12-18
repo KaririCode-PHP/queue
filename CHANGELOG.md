@@ -4,6 +4,60 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package
 follows [Semantic Versioning](https://semver.org/).
 
+## [6.0.0] — 2026-12-18
+
+Conformance with KaririCode Specification 4.8.1: each failure has its own
+final class (ADR-019), its family says who must act (ADR-012, amendment),
+an instruction lane keeps the work of dispatching a job (ADR-020), and the
+service provider is declared for the framework's discovery. Dispatching,
+workers, drivers, serializers and their payloads behave as before. The
+README's "Upgrading from 5.x" maps every 5.x named constructor.
+
+### Changed
+
+- **Breaking:** one final class per code (§8.4, E-073, E-074; ADR-019):
+  seventeen classes, such as `PushFailedException` (4010),
+  `DecodeFailedException` (4041) and `InvalidDispatchOptionException`
+  (4025), built by thirty-four named constructors, one per rule, that take
+  no text from their callers. `DriverFailureException`,
+  `InvalidInputException`, `MalformedPayloadException`,
+  `SerializerMisuseException` and `UnprocessableJobException` become
+  interfaces of their codes, so a `catch` of them keeps working;
+  `QueueException` takes every failure.
+- **Breaking:** the family follows who must act (E-075, E-076): 4016, 4041
+  and 4042, data from the store, are `Runtime` (were `Protocol`), and
+  4025, options the application's code builds, is `Configuration` (was
+  `Validation`).
+- **Breaking:** `invalidValue($field, $rule)`,
+  `invalidDispatchOption($field, $rule)` and `decodeFailed($reason)`, which
+  took their text from the caller, give way to one named constructor per
+  rule; a missing signature is apart from a wrong one.
+- **Breaking:** messages no longer repeat a job or batch identifier, a
+  rejected value or what Redis reported (E-047); they are typed data
+  (`$jobId`, `$batchId`, `$value`, `$redisError`).
+- **Breaking:** the optional integrations move to kariricode/async ^6.0 and
+  kariricode/eventloop ^6.0.
+- Tests carry `#[Test]` and no `test` prefix (§19.8).
+- Declares KaririCode Specification 4.8.1; the toolchain is kcode 1.9.0.
+- The lock moves to kariricode/async 6.1.0, kariricode/async-primitives
+  5.1.1, kariricode/contract 2.17.1, kariricode/eventloop 6.0.0 and
+  kariricode/exception 2.2.1.
+
+### Added
+
+- `QueueServiceProvider` is declared under `extra.kariricode.providers` of
+  composer.json, so kariricode/framework 6.1 boots it when the package is
+  installed; an application that builds it with its own configuration
+  passes that instance, which takes the place of the declared class.
+- An instruction lane (§13.4, E-078; ADR-020): `queue-dispatch` dispatches
+  100 jobs to the in-memory driver and encodes each as the Redis driver
+  stores it, JSON signed with HMAC-SHA256, in the `opcache` and `jit`
+  modes, through `composer perf-cachegrind`.
+- `tests/Conformance/ExceptionShapeTest.php` and `TestNamesTest.php` keep
+  the exceptions to §8.4 and the test names to §19.8 on every run;
+  `tests/Unit/Exception/NamedConstructorsTest.php` checks the code, the
+  family, the message and the data of every named constructor.
+
 ## [5.0.0] — 2026-12-17
 
 The folders of `src/` follow the project structure of the KaririCode

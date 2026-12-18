@@ -6,6 +6,7 @@ namespace KaririCode\Queue\Tests\Conformance;
 
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -39,7 +40,8 @@ final class ClockAndRandomnessConformanceTest extends TestCase
     }
 
     #[DataProvider('sourceFiles')]
-    public function testReadsTimeAndRandomnessOnlyThroughInjectedServices(string $path): void
+    #[Test]
+    public function readsTimeAndRandomnessOnlyThroughInjectedServices(string $path): void
     {
         // Comments may name the functions; only code counts
         $code = '';

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Core;
 
+use KaririCode\Queue\Exception\InconsistentBatchException;
 use KaririCode\Queue\Exception\MalformedPayloadException;
 
 /**
@@ -55,7 +56,7 @@ final readonly class BatchProgress
     ) {
         $settled = $completed + $failed + $cancelled;
         if (min($total, $completed, $failed, $cancelled) < 0 || $settled > $total) {
-            throw MalformedPayloadException::inconsistentBatch($id);
+            throw InconsistentBatchException::countsDoNotAddUp($id);
         }
         $this->pending = $total - $settled;
         $this->finished = $this->pending === 0;

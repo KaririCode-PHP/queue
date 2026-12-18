@@ -76,7 +76,7 @@ final class SpecConformanceTest extends TestCase
         }
 
         self::assertSame([], $found);
-        self::assertCount(62, self::types(), 'src/ holds the 62 types of SPEC-001 §2');
+        self::assertCount(78, self::types(), 'src/ holds the 78 types of SPEC-001 §2');
     }
 
     #[Test]
@@ -201,7 +201,7 @@ final class SpecConformanceTest extends TestCase
         $exceptions = 0;
 
         foreach (self::types() as $type) {
-            if (!$type->isSubclassOf(\Throwable::class)) {
+            if (!$type->isSubclassOf(\Throwable::class) || $type->isInterface()) {
                 continue;
             }
 
@@ -212,14 +212,14 @@ final class SpecConformanceTest extends TestCase
             self::assertContains($parent, self::FAMILY_BASES, $type->getName() . ': extends a kariricode/exception base');
         }
 
-        self::assertSame(7, $exceptions);
+        self::assertSame(17, $exceptions);
     }
 
     #[Test]
     public function concreteExceptionsAreBuiltByNamedConstructorsThatUseQuCode(): void
     {
         foreach (self::types() as $type) {
-            if (!$type->isSubclassOf(\Throwable::class)) {
+            if (!$type->isSubclassOf(\Throwable::class) || $type->isInterface()) {
                 continue;
             }
 
@@ -238,7 +238,8 @@ final class SpecConformanceTest extends TestCase
             }
 
             self::assertGreaterThan(0, $factories, $type->getName());
-            self::assertSame(0, preg_match('/new self\(\s*+(?!(?:(?:error)?[cC]ode:\s*+)?QuCode::)/', $source), $type->getName() . ': every code is a QuCode case');
+            // The private constructor fixes the code (Specification 4.8.1 §8.4): one QuCode case, named once.
+            self::assertSame(1, preg_match_all('/errorCode: QuCode::\w+/', $source), $type->getName() . ': one QuCode case, fixed by the constructor');
             self::assertFalse(self::interpolates($source), $type->getName() . ': no interpolated values; identifiers go through quote() (E-047)');
         }
     }
@@ -304,7 +305,7 @@ final class SpecConformanceTest extends TestCase
     public function adrsFollowTheCanonicalSections(): void
     {
         $adrs = glob(self::ROOT . '/docs/adr/ADR-[0-9][0-9][0-9]-*.md') ?: [];
-        self::assertCount(18, $adrs);
+        self::assertCount(20, $adrs);
 
         foreach ($adrs as $adr) {
             preg_match_all('/^## (.+)$/m', (string) file_get_contents($adr), $sections);
@@ -374,14 +375,14 @@ final class SpecConformanceTest extends TestCase
             'ADR-003: the event loop, promises and PSR-14 stay optional; exception 2.1 and async-primitives 4.2 classify by category (ADR-018)',
         );
         self::assertSame(
-            ['kariricode/async' => '^5.0', 'kariricode/eventloop' => '^5.0', 'psr/event-dispatcher' => '^1.0'],
+            ['kariricode/async' => '^6.0', 'kariricode/eventloop' => '^6.0', 'psr/event-dispatcher' => '^1.0'],
             $composer['require-dev'],
             'the optional integrations resolve with the runtime; the tools come from devkit.php (ADR-017)',
         );
         self::assertSame(['ext-redis', 'kariricode/async', 'kariricode/eventloop', 'kariricode/rate-limiter', 'psr/event-dispatcher'], array_keys($composer['suggest']), 'ADR-003');
         self::assertSame(['version' => '1.3', 'level' => 1], $composer['extra']['kariricode']['arfa'], '§29.3 G4');
         self::assertSame(['version' => '5.0', 'level' => 1], $composer['extra']['kariricode']['asvs'], '§29.3 G4');
-        self::assertSame('4.6.0', $composer['extra']['kariricode']['spec'], 'E-044');
+        self::assertSame('4.8.1', $composer['extra']['kariricode']['spec'], 'E-044');
         self::assertSame('QU 4000–4099', $composer['extra']['kariricode']['error-code-range']);
     }
 

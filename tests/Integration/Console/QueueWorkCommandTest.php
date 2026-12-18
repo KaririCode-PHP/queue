@@ -28,7 +28,7 @@ final class QueueWorkCommandTest extends TestCase
         $queue->registerHandler(SampleJob::class, new ScriptedHandler());
         $queue->dispatch(new SampleJob('a'));
         $queue->dispatch(new SampleJob('b'));
-        $console = ConsoleServiceProvider::buildApplication()->add(new QueueWorkCommand(new QueueWorker($queue), 'default'));
+        $console = ConsoleServiceProvider::buildApplication()->add(new QueueWorkCommand(static fn(): QueueWorker => new QueueWorker($queue), 'default'));
         $output  = new BufferedOutput();
 
         self::assertSame(ExitCode::Success, $console->run('queue:work', new ArrayInput([], ['max-jobs' => '2']), $output)->exitCode);

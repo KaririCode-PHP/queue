@@ -107,7 +107,7 @@ final class QueueServiceProvider implements ServiceProvider
             $container->bind(
                 abstract: QueueWorkCommand::class,
                 concrete: static fn(BindableContainer $c): QueueWorkCommand => new QueueWorkCommand(
-                    self::find($c, QueueWorker::class) ?? new QueueWorker(self::create()),
+                    static fn(): QueueWorker => self::find($c, QueueWorker::class) ?? new QueueWorker(self::create()),
                     (self::find($c, QueueConfiguration::class) ?? new QueueConfiguration())->name,
                 ),
                 singleton: true,

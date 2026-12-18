@@ -32,7 +32,7 @@ use KaririCode\Queue\Core\Worker\QueueWorker;
  *
  * Example:
  *
- *     $console->add(new QueueWorkCommand($worker, 'mail'));
+ *     $console->add(new QueueWorkCommand(static fn(): QueueWorker => $worker, 'mail'));
  *     $console->run('queue:work', new ArrayInput([], ['max-jobs' => '100']), $output);   // php bin/console queue:work --max-jobs=100
  *
  * References: ADR-021; Workers (README).
@@ -48,8 +48,14 @@ final class QueueWorkCommand implements Command
 
     public private(set) string $description = 'Run the jobs of the queue until stopped, or --max-jobs of them';
 
+    private ?QueueWorker $worker = null;
+
+    /**
+     * @param \Closure(): QueueWorker $workers builds the worker when the command runs, so listing the commands
+     *                                          does not connect to the queue's backend
+     */
     public function __construct(
-        private readonly QueueWorker $worker,
+        private readonly \Closure $workers,
         private readonly string $queue,
     ) {}
 
@@ -78,14 +84,16 @@ final class QueueWorkCommand implements Command
         $output->writeln('<info>  working</info>  ' . AnsiFormatter::escape($this->queue));
 
         try {
-            $this->worker->run(maxJobs: (int) $maxJobs);
+            $worker       = ($this->workers)();
+            $this->worker = $worker;
+            $worker->run(maxJobs: (int) $maxJobs);
         } catch (ExceptionInterface $e) {
             $output->writeln('<error>✗ ' . AnsiFormatter::escape($e->getMessage()) . '</error>');
 
             return ExitCode::Failure;
         }
 
-        $output->writeln("<info>  stopped</info>  {$this->worker->processedCount} processed, {$this->worker->failedCount} failed");
+        $output->writeln("<info>  stopped</info>  {$worker->processedCount} processed, {$worker->failedCount} failed");
 
         return ExitCode::Success;
     }
@@ -103,7 +111,7 @@ final class QueueWorkCommand implements Command
 
     private function stop(): null
     {
-        $this->worker->stop();
+        $this->worker?->stop();
 
         return null;
     }

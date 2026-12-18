@@ -336,6 +336,22 @@ restored before the job runs. With kariricode/contract's `ContextStorage`,
 workers clear it after every job, so nothing one job stored reaches the next
 (ADR-016).
 
+## From the console
+
+In an application created by `kcli new`, `kcli add queue` installs the
+package and writes `config/packages/queue.php`: the queue `QUEUE_NAME` on
+`RedisDriver` at `REDIS_HOST` and `REDIS_PORT` (ext-redis), and
+`queue:work` in `bin/console`:
+
+```bash
+php bin/console queue:work                  # until SIGINT or SIGTERM
+php bin/console queue:work --max-jobs=100   # then stops
+#   stopped  100 processed, 0 failed
+```
+
+The handlers of the jobs stay the application's: register them on
+`JobQueue` in a provider of yours ([ADR-021](docs/adr/ADR-021-queue-work-and-recipe.md)).
+
 ## Service provider
 
 ```php

@@ -86,7 +86,7 @@ use Psr\Clock\ClockInterface;
  * queue's keys (hash-tagged {queue}): it writes jobs, moves them between
  * ready, delayed and reserved, and dead-letters or quarantines them.
  *
- * References: ADR-003 (Optional Ecosystem Bridges via suggest); ADR-006
+ * References: ADR-021 (queue:work and the recipe); ADR-003 (Optional Ecosystem Bridges via suggest); ADR-006
  * (Worker Resilience to Driver Faults); ADR-009 (At-Least-Once Delivery in
  * RedisDriver); ADR-013 (The Driver Owns the Clock); ADR-014 (Inspection and
  * Batch Progress in the Driver); ADR-015 (Monotonic Identifiers).

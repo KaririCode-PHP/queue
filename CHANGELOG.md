@@ -4,6 +4,16 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package
 follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `queue:work`, a command of kariricode/console that runs the worker until
+  SIGINT, SIGTERM or `--max-jobs`; `QueueServiceProvider` takes a closure
+  for the driver and binds the command when the console is installed; and
+  `extra.kariricode.recipe` for `kcli add queue`, on `RedisDriver`
+  (ADR-021).
+
 ## [6.0.0] — 2026-12-18
 
 Conformance with KaririCode Specification 4.8.1: each failure has its own

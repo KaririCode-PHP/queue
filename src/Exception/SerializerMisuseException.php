@@ -4,41 +4,34 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Exception;
 
-use KaririCode\Exception\ConfigurationException;
+// ── Exception: SerializerMisuseException ─────────────────────────────
+// A serializer given a job or a key it cannot use (codes 4040, 4043).
+// ─────────────────────────────────────────────────────────────────────
 
 /**
- * A serializer cannot do its work with what it was given: a job that does
- * not encode (a closure or a resource in its properties), or a signing key
- * too short to be safe.
+ * A job the serializer cannot encode, or a signing key shorter than the
+ * minimum. Both are Configuration.
  *
- * ARFA 1.3: P5. Spec V4.3.3: final, a kariricode/contract Configuration
- * failure, built by named constructors.
+ * Implemented by the final failures EncodeFailedException (QU_4040),
+ * WeakSigningKeyException (QU_4043). Since 6.0.0 it is an interface: each
+ * failure is its own final class (ADR-019), and a catch of this name keeps
+ * working.
  *
- * Preconditions: none.
+ * Preconditions: implemented only by the final exceptions of this
+ * namespace.
  *
- * Thread-safety: an exception belongs to the call that threw it.
+ * Thread-safety: an interface.
  *
  * Side effects: none.
  *
  * Example:
  *
- *     new SignedJobSerializer(new JsonJobSerializer(), 'short');   // SerializerMisuseException 4043
+ *     try { $queue->dispatch($job); } catch (SerializerMisuseException $e) { throw $e; }
  *
- * References: KaririCode Spec V4.3.3 §8.4, E-047; ADR-010; ADR-012.
+ * References: KaririCode Specification 4.8.1 §8.4; ADR-010; ADR-012, ADR-019.
  *
  * @see https://github.com/KaririCode-PHP/exception/blob/main/CODE-BLOCKS.md
  *
  * @api
  */
-final class SerializerMisuseException extends ConfigurationException
-{
-    public static function encodeFailed(string $jobId, \Throwable $previous): self
-    {
-        return new self(errorCode: QuCode::EncodeFailed, message: sprintf('Job %s cannot be encoded; the cause is chained.', self::quote($jobId)), previous: $previous);
-    }
-
-    public static function weakSigningKey(int $length, int $minimum): self
-    {
-        return new self(QuCode::WeakSigningKey, sprintf('The signing key has %d bytes; at least %d are required.', $length, $minimum));
-    }
-}
+interface SerializerMisuseException extends QueueException {}

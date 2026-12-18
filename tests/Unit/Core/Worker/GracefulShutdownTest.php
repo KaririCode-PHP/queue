@@ -9,6 +9,7 @@ use KaririCode\Queue\Core\Worker\GracefulShutdown;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -45,7 +46,8 @@ final class GracefulShutdownTest extends TestCase
     }
 
     #[DataProvider('signals')]
-    public function testEachShutdownSignalRunsTheCallbacksInOrder(int $signal, bool $handlerGiven): void
+    #[Test]
+    public function eachShutdownSignalRunsTheCallbacksInOrder(int $signal, bool $handlerGiven): void
     {
         $shutdown = new GracefulShutdown($handlerGiven ? new SignalHandler() : null);
         $calls = [];
@@ -64,7 +66,8 @@ final class GracefulShutdownTest extends TestCase
         self::assertSame(['first', 'second'], $calls);
     }
 
-    public function testNothingRunsBeforeASignal(): void
+    #[Test]
+    public function nothingRunsBeforeASignal(): void
     {
         $calls = 0;
         $shutdown = new GracefulShutdown();
@@ -78,7 +81,8 @@ final class GracefulShutdownTest extends TestCase
         self::assertSame(0, $calls);
     }
 
-    public function testTheHandlerGivenIsTheOneThatListens(): void
+    #[Test]
+    public function theHandlerGivenIsTheOneThatListens(): void
     {
         $calls = [];
         $handler = (new SignalHandler())->on(\SIGTERM, static function () use (&$calls): void {
@@ -96,7 +100,8 @@ final class GracefulShutdownTest extends TestCase
         self::assertSame(['the application', 'the shutdown'], $calls, 'one handler, both listeners');
     }
 
-    public function testASignalStillPendingIsDispatchedWhenAsked(): void
+    #[Test]
+    public function aSignalStillPendingIsDispatchedWhenAsked(): void
     {
         $shutdown = new GracefulShutdown();
         $shutdown->register();

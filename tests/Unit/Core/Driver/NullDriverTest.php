@@ -11,6 +11,7 @@ use KaririCode\Queue\Enum\DriverCapability;
 use KaririCode\Queue\Tests\Fixture\ReadsContractDefaults;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(NullDriver::class)]
@@ -18,7 +19,8 @@ final class NullDriverTest extends TestCase
 {
     use ReadsContractDefaults;
 
-    public function testCountsWhatItAcceptsAndKeepsNothing(): void
+    #[Test]
+    public function countsWhatItAcceptsAndKeepsNothing(): void
     {
         $driver = new NullDriver();
         $envelope = self::envelope();
@@ -38,7 +40,8 @@ final class NullDriverTest extends TestCase
         self::assertTrue($driver->status('q')->isEmpty());
     }
 
-    public function testSupportsNothingAndNamesItself(): void
+    #[Test]
+    public function supportsNothingAndNamesItself(): void
     {
         $driver = new NullDriver();
 
@@ -46,7 +49,8 @@ final class NullDriverTest extends TestCase
         self::assertSame('null', $driver->name);
     }
 
-    public function testOptionalArgumentsKeepTheContractsDefaults(): void
+    #[Test]
+    public function optionalArgumentsKeepTheContractsDefaults(): void
     {
         $driver = new NullDriver();
 

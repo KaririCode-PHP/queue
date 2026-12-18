@@ -4,45 +4,35 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Exception;
 
-use KaririCode\Exception\ValidationException;
+// ── Exception: InvalidInputException ─────────────────────────────────
+// Input the queue does not take (codes 4024, 4025).
+// ─────────────────────────────────────────────────────────────────────
 
 /**
- * Input the caller passed was rejected: a job identifier that is not an
- * RFC 9562 UUID, or dispatch options out of range. The caller can correct
- * the input and try again.
+ * A job identifier that is not a UUID (Validation) or a dispatch option
+ * out of its range (Configuration).
  *
- * ARFA 1.3: P5. Spec V4.3.3: final, a kariricode/contract Validation
- * failure, built by named constructors.
+ * Implemented by the final failures InvalidDispatchOptionException
+ * (QU_4025), InvalidIdentifierException (QU_4024). Since 6.0.0 it is an
+ * interface: each failure is its own final class (ADR-019), and a catch of
+ * this name keeps working.
  *
- * Preconditions: none.
+ * Preconditions: implemented only by the final exceptions of this
+ * namespace.
  *
- * Thread-safety: an exception belongs to the call that threw it.
+ * Thread-safety: an interface.
  *
  * Side effects: none.
  *
  * Example:
  *
- *     new JobIdentifier('42');   // InvalidInputException 4024
+ *     try { $id = new JobIdentifier($text); } catch (InvalidInputException $e) { return $notFound; }
  *
- * References: KaririCode Spec V4.3.3 §8.4, E-047; ADR-012; ADR-015.
+ * References: KaririCode Specification 4.8.1 §8.4; ADR-011, ADR-015; ADR-012,
+ * ADR-019.
  *
- * @see https://www.rfc-editor.org/rfc/rfc9562
+ * @see https://github.com/KaririCode-PHP/exception/blob/main/CODE-BLOCKS.md
  *
  * @api
  */
-final class InvalidInputException extends ValidationException
-{
-    public static function invalidIdentifier(string $value): self
-    {
-        return new self(QuCode::InvalidIdentifier, sprintf('%s is not an RFC 9562 UUID.', self::quote($value)));
-    }
-
-    /**
-     * @param string $field the option, named by this package
-     * @param string $rule  what the value must be, in this package's words
-     */
-    public static function invalidDispatchOption(string $field, string $rule): self
-    {
-        return new self(QuCode::InvalidDispatchOption, sprintf('Invalid dispatch option: %s %s.', self::quote($field), $rule));
-    }
-}
+interface InvalidInputException extends QueueException {}

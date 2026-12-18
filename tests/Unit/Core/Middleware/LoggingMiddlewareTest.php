@@ -9,6 +9,7 @@ use KaririCode\Queue\Core\JobIdentifier;
 use KaririCode\Queue\Core\Middleware\LoggingMiddleware;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(LoggingMiddleware::class)]
@@ -17,7 +18,8 @@ final class LoggingMiddlewareTest extends TestCase
     /** @var list<array{string, array<string, mixed>}> */
     private array $lines = [];
 
-    public function testLogsTheStartAndTheCompletionWithItsDuration(): void
+    #[Test]
+    public function logsTheStartAndTheCompletionWithItsDuration(): void
     {
         $envelope = self::envelope();
 
@@ -32,7 +34,8 @@ final class LoggingMiddlewareTest extends TestCase
         self::assertDuration($this->lines[1][1]['duration_ms'] ?? null);
     }
 
-    public function testLogsTheFailureAndRethrowsIt(): void
+    #[Test]
+    public function logsTheFailureAndRethrowsIt(): void
     {
         $error = new \RuntimeException('smtp down');
 

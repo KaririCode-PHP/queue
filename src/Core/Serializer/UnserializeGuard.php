@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Core\Serializer;
 
+use KaririCode\Queue\Exception\DecodeFailedException;
 use KaririCode\Queue\Exception\MalformedPayloadException;
 
 /**
@@ -42,7 +43,7 @@ final class UnserializeGuard
     public static function unserialize(string $bytes, ?array $allowedClasses): mixed
     {
         set_error_handler(static function (int $severity, string $message): never {
-            throw MalformedPayloadException::decodeFailed('unserialize() rejected the payload', new \ErrorException(message: $message, code: 0, severity: $severity));
+            throw DecodeFailedException::unserializeRejected(new \ErrorException(message: $message, code: 0, severity: $severity));
         });
 
         try {
@@ -53,7 +54,7 @@ final class UnserializeGuard
         }
 
         if ($value === false && $bytes !== \serialize(false)) {
-            throw MalformedPayloadException::decodeFailed('unserialize() rejected the payload');
+            throw DecodeFailedException::unserializeRejected();
         }
 
         return $value;

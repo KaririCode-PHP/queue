@@ -13,12 +13,14 @@ use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Tests\Fixture\ManualClock;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(MemoryDriver::class)]
 final class MemoryDriverTest extends TestCase
 {
-    public function testHigherPriorityPopsFirstAndFifoWithinAPriority(): void
+    #[Test]
+    public function higherPriorityPopsFirstAndFifoWithinAPriority(): void
     {
         $driver = new MemoryDriver();
         $driver->push('q', $this->envelope('first-normal'));
@@ -31,7 +33,8 @@ final class MemoryDriverTest extends TestCase
         self::assertNull($driver->pop('q'));
     }
 
-    public function testDelayIsMeasuredFromPushTimeNotFromCreation(): void
+    #[Test]
+    public function delayIsMeasuredFromPushTimeNotFromCreation(): void
     {
         $driver = new MemoryDriver();
         $driver->push('q', new JobEnvelope(
@@ -45,7 +48,8 @@ final class MemoryDriverTest extends TestCase
         self::assertSame(1, $driver->size('q'));
     }
 
-    public function testDelayedJobBecomesAvailableAfterItsDelay(): void
+    #[Test]
+    public function delayedJobBecomesAvailableAfterItsDelay(): void
     {
         $clock = new ManualClock();
         $driver = new MemoryDriver($clock);
@@ -56,7 +60,8 @@ final class MemoryDriverTest extends TestCase
         self::assertSame('later', $this->payloadOf($driver->pop('q')));
     }
 
-    public function testFlushClearsPendingAndDelayedJobs(): void
+    #[Test]
+    public function flushClearsPendingAndDelayedJobs(): void
     {
         $driver = new MemoryDriver();
         $driver->push('q', $this->envelope('now'));
@@ -67,7 +72,8 @@ final class MemoryDriverTest extends TestCase
         self::assertNull($driver->pop('q'));
     }
 
-    public function testRetryGoesBehindJobsAlreadyWaiting(): void
+    #[Test]
+    public function retryGoesBehindJobsAlreadyWaiting(): void
     {
         $driver = new MemoryDriver();
         $driver->push('q', $this->envelope('a'));
@@ -81,7 +87,8 @@ final class MemoryDriverTest extends TestCase
         self::assertSame('a', $this->payloadOf($driver->pop('q')));
     }
 
-    public function testRetryPushReleasesTheReservation(): void
+    #[Test]
+    public function retryPushReleasesTheReservation(): void
     {
         $driver = new MemoryDriver();
         $driver->push('q', $this->envelope('a'));
@@ -95,7 +102,8 @@ final class MemoryDriverTest extends TestCase
         self::assertSame(1, $driver->size('q'));
     }
 
-    public function testADeadLetterKeepsTheReasonItWasFailedWith(): void
+    #[Test]
+    public function aDeadLetterKeepsTheReasonItWasFailedWith(): void
     {
         $driver = new MemoryDriver();
         $driver->push('q', $this->envelope('a'));
@@ -117,7 +125,8 @@ final class MemoryDriverTest extends TestCase
         self::assertSame(0, $driver->status('q')->processing, 'both reservations settled');
     }
 
-    public function testDeclaresItsCapabilities(): void
+    #[Test]
+    public function declaresItsCapabilities(): void
     {
         $driver = new MemoryDriver();
         $supported = array_values(array_filter(DriverCapability::cases(), $driver->supports(...)));
@@ -126,7 +135,8 @@ final class MemoryDriverTest extends TestCase
         self::assertSame('memory', $driver->name);
     }
 
-    public function testADelayEndsOnItsMillisecond(): void
+    #[Test]
+    public function aDelayEndsOnItsMillisecond(): void
     {
         $clock = new ManualClock('2026-11-27 12:00:00.000');
         $driver = new MemoryDriver($clock);

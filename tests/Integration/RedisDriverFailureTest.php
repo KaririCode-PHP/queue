@@ -11,13 +11,18 @@ use KaririCode\Queue\Core\JobIdentifier;
 use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
 use KaririCode\Queue\Core\Serializer\SignedJobSerializer;
 use KaririCode\Queue\Enum\DriverCapability;
+use KaririCode\Queue\Exception\AcknowledgeFailedException;
 use KaririCode\Queue\Exception\DriverFailureException;
 use KaririCode\Queue\Exception\InvalidConfigurationException;
+use KaririCode\Queue\Exception\PushFailedException;
+use KaririCode\Queue\Exception\ScriptFailedException;
 use KaririCode\Queue\Exception\SerializerMisuseException;
+use KaririCode\Queue\Exception\TransactionFailedException;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedRedis;
 use KaririCode\Queue\Tests\Fixture\UnencodableJob;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -64,7 +69,8 @@ final class RedisDriverFailureTest extends TestCase
         }
     }
 
-    public function testAFailureInsideTheTransactionDiscardsItAndKeepsTheConnectionUsable(): void
+    #[Test]
+    public function aFailureInsideTheTransactionDiscardsItAndKeepsTheConnectionUsable(): void
     {
         $driver = $this->driver();
         $this->redis->failHSet = true;
@@ -83,7 +89,8 @@ final class RedisDriverFailureTest extends TestCase
         self::assertSame(1, $driver->size('q'), 'out of MULTI: the next commands run at once');
     }
 
-    public function testAJobThatDoesNotEncodeLeavesTheConnectionUsable(): void
+    #[Test]
+    public function aJobThatDoesNotEncodeLeavesTheConnectionUsable(): void
     {
         $driver = $this->driver();
 
@@ -98,7 +105,8 @@ final class RedisDriverFailureTest extends TestCase
         self::assertTrue($this->redis->ping(), 'not left in MULTI');
     }
 
-    public function testAnAbortedTransactionIsReportedNotTakenForSuccess(): void
+    #[Test]
+    public function anAbortedTransactionIsReportedNotTakenForSuccess(): void
     {
         $driver = $this->driver();
         $this->redis->abortExec = true;
@@ -107,8 +115,10 @@ final class RedisDriverFailureTest extends TestCase
             $driver->push('q', self::envelope());
             self::fail('Redis aborted the transaction');
         } catch (DriverFailureException $e) {
+            self::assertInstanceOf(TransactionFailedException::class, $e);
             self::assertSame(4017, $e->getCode());
-            self::assertStringContainsString('EXEC returned no replies', $e->getMessage());
+            self::assertSame('EXEC returned no replies', $e->redisError);
+            self::assertStringNotContainsString('EXEC returned', $e->getMessage(), 'what Redis reported is data (E-047)');
         }
 
         $this->expectException(DriverFailureException::class);
@@ -116,7 +126,8 @@ final class RedisDriverFailureTest extends TestCase
         $driver->size('q');
     }
 
-    public function testTheReasonRedisGivesForAnAbortedTransactionIsReportedThenCleared(): void
+    #[Test]
+    public function theReasonRedisGivesForAnAbortedTransactionIsReportedThenCleared(): void
     {
         $driver = $this->driver();
         $this->redis->queueBadCommand = true;
@@ -125,14 +136,16 @@ final class RedisDriverFailureTest extends TestCase
             $driver->push('q', self::envelope());
             self::fail('Redis refused the transaction');
         } catch (DriverFailureException $e) {
+            self::assertInstanceOf(TransactionFailedException::class, $e);
             self::assertSame(4017, $e->getCode());
-            self::assertStringContainsString('wrong number of arguments', $e->getMessage());
+            self::assertStringContainsString('wrong number of arguments', $e->redisError);
         }
 
         self::assertNull($this->redis->getLastError(), 'the next failure will not inherit this reason');
     }
 
-    public function testAScriptThatRedisRejectsIsReported(): void
+    #[Test]
+    public function aScriptThatRedisRejectsIsReported(): void
     {
         $driver = $this->driver();
         $envelope = self::envelope();
@@ -147,14 +160,17 @@ final class RedisDriverFailureTest extends TestCase
             $driver->acknowledge('q', $reserved);
             self::fail('the script failed');
         } catch (DriverFailureException $e) {
+            self::assertInstanceOf(ScriptFailedException::class, $e);
             self::assertSame(4015, $e->getCode());
-            self::assertStringContainsString('WRONGTYPE', $e->getMessage());
+            self::assertStringContainsString('WRONGTYPE', $e->redisError);
+            self::assertStringNotContainsString('WRONGTYPE', $e->getMessage(), 'what Redis reported is data (E-047)');
         }
 
         self::assertNull($this->redis->getLastError(), 'the error was cleared');
     }
 
-    public function testEveryOperationReportsALostConnection(): void
+    #[Test]
+    public function everyOperationReportsALostConnection(): void
     {
         $lost = new \Redis();
 
@@ -182,7 +198,7 @@ final class RedisDriverFailureTest extends TestCase
             'batch' => static fn() => $driver->batch('q', 'b-1'),
         ];
         $codes = [];
-        $messages = [];
+        $failures = [];
 
         foreach ($operations as $name => $operation) {
             try {
@@ -190,7 +206,7 @@ final class RedisDriverFailureTest extends TestCase
                 $codes[$name] = 'no failure';
             } catch (DriverFailureException $e) {
                 $codes[$name] = $e->getCode();
-                $messages[$name] = $e->getMessage();
+                $failures[$name] = $e;
             }
         }
 
@@ -198,11 +214,17 @@ final class RedisDriverFailureTest extends TestCase
             ['push' => 4010, 'pop' => 4011, 'acknowledge' => 4012, 'fail' => 4010, 'size' => 4014, 'flush' => 4014, 'failed' => 4014, 'peek' => 4014, 'find' => 4014, 'move' => 4014, 'remove' => 4014, 'retryFailed' => 4014, 'status' => 4014, 'batch' => 4014],
             $codes,
         );
-        self::assertStringContainsString('"' . $envelope->id->value . '"', $messages['acknowledge'] ?? '');
-        self::assertStringContainsString('queue "q:failed"', $messages['fail'] ?? '', 'the dead-letter list');
+        $acknowledge = $failures['acknowledge'] ?? null;
+        self::assertInstanceOf(AcknowledgeFailedException::class, $acknowledge);
+        self::assertSame($envelope->id->value, $acknowledge->jobId);
+        self::assertStringNotContainsString($envelope->id->value, $acknowledge->getMessage(), 'an identifier is data (E-047)');
+        $deadLetter = $failures['fail'] ?? null;
+        self::assertInstanceOf(PushFailedException::class, $deadLetter);
+        self::assertSame('q:failed', $deadLetter->queueName, 'the dead-letter list');
     }
 
-    public function testAScriptThatLosesTheConnectionNamesItsOperation(): void
+    #[Test]
+    public function aScriptThatLosesTheConnectionNamesItsOperation(): void
     {
         $driver = $this->driver();
         $dead = self::envelope();
@@ -222,14 +244,15 @@ final class RedisDriverFailureTest extends TestCase
                 $call();
                 $failures[$operation] = 'no failure';
             } catch (DriverFailureException $e) {
-                $failures[$operation] = [$e->getCode(), str_contains($e->getMessage(), "The {$operation} operation failed"), $e->getPrevious() instanceof \RedisException];
+                $failures[$operation] = [$e->getCode(), str_contains($e->getMessage(), "The \"{$operation}\" operation failed"), $e->getPrevious() instanceof \RedisException];
             }
         }
 
         self::assertSame(['remove' => [4014, true, true], 'move' => [4014, true, true], 'retryFailed' => [4014, true, true]], $failures);
     }
 
-    public function testAPoisonPayloadThatCannotBeQuarantinedStaysReserved(): void
+    #[Test]
+    public function aPoisonPayloadThatCannotBeQuarantinedStaysReserved(): void
     {
         $signed = new SignedJobSerializer(new JsonJobSerializer(), str_repeat('k', 32));
         $driver = new RedisDriver($this->redis, $signed, new RedisDriverOptions(prefix: $this->prefix));
@@ -249,7 +272,8 @@ final class RedisDriverFailureTest extends TestCase
         self::assertSame(0, $this->redis->lLen($this->prefix . '{q}:poison'));
     }
 
-    public function testUndecodableRecordsAreLeftOutOfListings(): void
+    #[Test]
+    public function undecodableRecordsAreLeftOutOfListings(): void
     {
         $driver = $this->driver();
         $envelope = self::envelope();
@@ -262,7 +286,8 @@ final class RedisDriverFailureTest extends TestCase
         self::assertSame([], $driver->failed('q'));
     }
 
-    public function testPagesStartAtZeroAndHoldAJob(): void
+    #[Test]
+    public function pagesStartAtZeroAndHoldAJob(): void
     {
         $driver = $this->driver();
 
@@ -276,7 +301,8 @@ final class RedisDriverFailureTest extends TestCase
         }
     }
 
-    public function testDeclaresItsCapabilitiesAndName(): void
+    #[Test]
+    public function declaresItsCapabilitiesAndName(): void
     {
         $driver = $this->driver();
         $supported = array_values(array_filter(DriverCapability::cases(), $driver->supports(...)));

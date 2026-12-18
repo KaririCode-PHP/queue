@@ -6,6 +6,7 @@ namespace KaririCode\Queue\Tests\Conformance;
 
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -38,7 +39,8 @@ final class StateSafetyConformanceTest extends TestCase
 
     /** @param class-string $type */
     #[DataProvider('declaredTypes')]
-    public function testDeclaresNoStaticProperties(string $type, string $path): void
+    #[Test]
+    public function declaresNoStaticProperties(string $type, string $path): void
     {
         $static = array_map(
             static fn(\ReflectionProperty $property): string => $property->getName(),
@@ -53,7 +55,8 @@ final class StateSafetyConformanceTest extends TestCase
 
     /** @param class-string $type */
     #[DataProvider('declaredTypes')]
-    public function testDeclaresNoStaticVariables(string $type, string $path): void
+    #[Test]
+    public function declaresNoStaticVariables(string $type, string $path): void
     {
         self::assertDoesNotMatchRegularExpression('/^\s*static\s+\$\w+/m', (string) file_get_contents($path), "{$type}: static variable");
     }

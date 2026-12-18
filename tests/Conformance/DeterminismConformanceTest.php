@@ -6,6 +6,7 @@ namespace KaririCode\Queue\Tests\Conformance;
 
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -33,7 +34,8 @@ final class DeterminismConformanceTest extends TestCase
     }
 
     #[DataProvider('sourceFiles')]
-    public function testReadsNoWallClockFloatAndNoWeakRandomness(string $path): void
+    #[Test]
+    public function readsNoWallClockFloatAndNoWeakRandomness(string $path): void
     {
         // comments may name the functions; only code counts
         $code = '';

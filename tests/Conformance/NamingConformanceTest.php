@@ -6,6 +6,7 @@ namespace KaririCode\Queue\Tests\Conformance;
 
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -38,7 +39,8 @@ final class NamingConformanceTest extends TestCase
 
     /** @param class-string $type */
     #[DataProvider('declaredTypes')]
-    public function testTypeNameIsASpecificNoun(string $type): void
+    #[Test]
+    public function typeNameIsASpecificNoun(string $type): void
     {
         $short = substr($type, (int) strrpos($type, '\\') + 1);
 
@@ -47,7 +49,8 @@ final class NamingConformanceTest extends TestCase
 
     /** @param class-string $type */
     #[DataProvider('declaredTypes')]
-    public function testDeclaresNoGetterMethods(string $type): void
+    #[Test]
+    public function declaresNoGetterMethods(string $type): void
     {
         $reflection = new \ReflectionClass($type);
         $required = [];
@@ -76,7 +79,8 @@ final class NamingConformanceTest extends TestCase
 
     /** @param class-string $type */
     #[DataProvider('declaredTypes')]
-    public function testDeclaresNoTrivialAccessors(string $type): void
+    #[Test]
+    public function declaresNoTrivialAccessors(string $type): void
     {
         $reflection = new \ReflectionClass($type);
         $file = $reflection->getFileName();

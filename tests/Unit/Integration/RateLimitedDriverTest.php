@@ -16,6 +16,7 @@ use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\Tests\Fixture\StubRateLimiter;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(RateLimitedDriver::class)]
@@ -24,7 +25,8 @@ final class RateLimitedDriverTest extends TestCase
     use ReadsContractDefaults;
     use ReadsMetrics;
 
-    public function testDeniedTokenLeavesTheJobQueuedAndUntouched(): void
+    #[Test]
+    public function deniedTokenLeavesTheJobQueuedAndUntouched(): void
     {
         $inner = new FaultyDriver();
         $metrics = new InMemoryMetricsCollector();
@@ -47,7 +49,8 @@ final class RateLimitedDriverTest extends TestCase
         self::assertSame(1, $handler->envelopes[0]->attempts, 'throttling must not consume attempts');
     }
 
-    public function testTokenKeyIsScopedPerQueue(): void
+    #[Test]
+    public function tokenKeyIsScopedPerQueue(): void
     {
         $limiter = new StubRateLimiter();
         $driver = new RateLimitedDriver(new FaultyDriver(), $limiter, keyPrefix: 'tenant-7:');
@@ -57,7 +60,8 @@ final class RateLimitedDriverTest extends TestCase
         self::assertSame(['tenant-7:emails'], $limiter->keys);
     }
 
-    public function testDelegatesEverythingElseToTheInnerDriver(): void
+    #[Test]
+    public function delegatesEverythingElseToTheInnerDriver(): void
     {
         $inner = new FaultyDriver();
         $driver = new RateLimitedDriver($inner, new StubRateLimiter());
@@ -70,7 +74,8 @@ final class RateLimitedDriverTest extends TestCase
         self::assertSame(1, $driver->flush('default'));
     }
 
-    public function testEverythingButPopGoesStraightToTheInnerDriver(): void
+    #[Test]
+    public function everythingButPopGoesStraightToTheInnerDriver(): void
     {
         $inner = new MemoryDriver();
         $driver = new RateLimitedDriver($inner, new StubRateLimiter(allow: false));
@@ -102,7 +107,8 @@ final class RateLimitedDriverTest extends TestCase
         self::assertSame(0, $driver->flush('other'));
     }
 
-    public function testOptionalArgumentsKeepTheContractsDefaults(): void
+    #[Test]
+    public function optionalArgumentsKeepTheContractsDefaults(): void
     {
         $inner = new MemoryDriver();
         $driver = new RateLimitedDriver($inner, new StubRateLimiter(allow: true));

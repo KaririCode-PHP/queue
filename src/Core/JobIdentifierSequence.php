@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Core;
 
+use KaririCode\Queue\Exception\InvalidInputException;
 use Random\Randomizer;
 
 /**

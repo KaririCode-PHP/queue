@@ -12,6 +12,7 @@ use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Exception\InvalidConfigurationException;
 use KaririCode\Queue\Tests\Fixture\ReadsContractDefaults;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -24,7 +25,8 @@ abstract class QueueInspectorContractTestCase extends TestCase
 
     abstract protected function newDriver(): QueueDriver;
 
-    public function testOptionalArgumentsKeepTheContractsDefaults(): void
+    #[Test]
+    public function optionalArgumentsKeepTheContractsDefaults(): void
     {
         $driver = $this->newDriver();
 
@@ -34,7 +36,8 @@ abstract class QueueInspectorContractTestCase extends TestCase
         self::assertSame([], $driver->failed('q'));
     }
 
-    public function testPeekListsWaitingJobsInPopOrderAndLeavesDelayedOnesOut(): void
+    #[Test]
+    public function peekListsWaitingJobsInPopOrderAndLeavesDelayedOnesOut(): void
     {
         $driver = $this->newDriver();
         $low = self::envelope(priority: JobPriority::Low);
@@ -51,7 +54,8 @@ abstract class QueueInspectorContractTestCase extends TestCase
         self::assertSame($high->id->value, $driver->pop('q')?->id->value, 'peek showed what pop takes');
     }
 
-    public function testAPageHoldsAtLeastOneJobAndStartsAtZero(): void
+    #[Test]
+    public function aPageHoldsAtLeastOneJobAndStartsAtZero(): void
     {
         $driver = $this->newDriver();
 
@@ -69,7 +73,8 @@ abstract class QueueInspectorContractTestCase extends TestCase
         $driver->failed('q', 0);
     }
 
-    public function testFindSeesWaitingAndInFlightJobsUntilAcknowledged(): void
+    #[Test]
+    public function findSeesWaitingAndInFlightJobsUntilAcknowledged(): void
     {
         $driver = $this->newDriver();
         $envelope = self::envelope();
@@ -80,7 +85,8 @@ abstract class QueueInspectorContractTestCase extends TestCase
         self::assertNull($driver->find('q', $envelope->id->value));
     }
 
-    public function testOnlyWaitingJobsCanBeRemoved(): void
+    #[Test]
+    public function onlyWaitingJobsCanBeRemoved(): void
     {
         $driver = $this->newDriver();
         $inFlight = self::envelope();
@@ -96,7 +102,8 @@ abstract class QueueInspectorContractTestCase extends TestCase
         self::assertSame(0, $driver->size('q'));
     }
 
-    public function testMoveKeepsTheJobAndItsDelayButRefusesBatchJobs(): void
+    #[Test]
+    public function moveKeepsTheJobAndItsDelayButRefusesBatchJobs(): void
     {
         $driver = $this->newDriver();
         $single = self::envelope();
@@ -117,7 +124,8 @@ abstract class QueueInspectorContractTestCase extends TestCase
         self::assertNotNull($driver->find('other', $delayed->id->value));
     }
 
-    public function testStatusReportsWhatTheStoreHolds(): void
+    #[Test]
+    public function statusReportsWhatTheStoreHolds(): void
     {
         $driver = $this->newDriver();
         foreach ([self::envelope(), self::envelope(), self::envelope(), self::envelope(), self::envelope(), self::envelope(delaySeconds: 60)] as $envelope) {
@@ -135,7 +143,8 @@ abstract class QueueInspectorContractTestCase extends TestCase
         self::assertTrue($driver->status('another')->isEmpty());
     }
 
-    public function testDeadLettersAreListedNewestFirstAndCanBeRetried(): void
+    #[Test]
+    public function deadLettersAreListedNewestFirstAndCanBeRetried(): void
     {
         $driver = $this->newDriver();
         foreach ([self::envelope(), self::envelope(), self::envelope()] as $envelope) {
@@ -163,7 +172,8 @@ abstract class QueueInspectorContractTestCase extends TestCase
         self::assertSame([0, JobStatus::Pending, null], [$retried->attempts, $retried->status, $retried->failReason]);
     }
 
-    public function testFailingKeepsTheReasonTheEnvelopeAlreadyCarries(): void
+    #[Test]
+    public function failingKeepsTheReasonTheEnvelopeAlreadyCarries(): void
     {
         $driver = $this->newDriver();
         $driver->push('q', self::envelope());
@@ -173,7 +183,8 @@ abstract class QueueInspectorContractTestCase extends TestCase
         self::assertSame('the first reason', $driver->failed('q')[0]->failReason ?? null);
     }
 
-    public function testBatchProgressCountsEachJobOnce(): void
+    #[Test]
+    public function batchProgressCountsEachJobOnce(): void
     {
         $driver = $this->newDriver();
         $driver->pushBatch('q', [self::envelope(batchId: 'b-1'), self::envelope(batchId: 'b-1'), self::envelope(batchId: 'b-1'), self::envelope(batchId: 'b-1')]);
@@ -199,7 +210,8 @@ abstract class QueueInspectorContractTestCase extends TestCase
         self::assertTrue($driver->batch('q', 'b-1')?->finished);
     }
 
-    public function testRetryingADeadLetteredBatchJobMakesItPendingAgain(): void
+    #[Test]
+    public function retryingADeadLetteredBatchJobMakesItPendingAgain(): void
     {
         $driver = $this->newDriver();
         $member = self::envelope(batchId: 'b-2');
@@ -214,7 +226,8 @@ abstract class QueueInspectorContractTestCase extends TestCase
         self::assertSame([0, 1, false], [$progress?->failed, $progress?->pending, $progress?->finished]);
     }
 
-    public function testAnUnknownBatchHasNoProgress(): void
+    #[Test]
+    public function anUnknownBatchHasNoProgress(): void
     {
         self::assertNull($this->newDriver()->batch('q', 'never-dispatched'));
     }

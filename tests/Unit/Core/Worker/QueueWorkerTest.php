@@ -17,12 +17,14 @@ use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(QueueWorker::class)]
 final class QueueWorkerTest extends TestCase
 {
-    public function testRunStopsAfterMaxJobs(): void
+    #[Test]
+    public function runStopsAfterMaxJobs(): void
     {
         [$driver, $manager, $handler] = $this->setUpQueue(jobs: 3);
         $worker = $this->worker($manager);
@@ -35,7 +37,8 @@ final class QueueWorkerTest extends TestCase
         self::assertFalse($worker->isRunning());
     }
 
-    public function testSurvivesTransientDriverFaults(): void
+    #[Test]
+    public function survivesTransientDriverFaults(): void
     {
         [$driver, $manager, $handler] = $this->setUpQueue(jobs: 1);
         $driver->popFailures = 3;
@@ -46,7 +49,8 @@ final class QueueWorkerTest extends TestCase
         self::assertSame(1, $handler->calls);
     }
 
-    public function testStopRequestedByAJobEndsTheRunLoop(): void
+    #[Test]
+    public function stopRequestedByAJobEndsTheRunLoop(): void
     {
         /** @var QueueWorker|null $worker set below, before the worker runs the job */
         $worker = null;
@@ -61,7 +65,8 @@ final class QueueWorkerTest extends TestCase
         self::assertSame(2, $driver->size('default'));
     }
 
-    public function testFailedAttemptsAreCountedApartFromProcessedOnes(): void
+    #[Test]
+    public function failedAttemptsAreCountedApartFromProcessedOnes(): void
     {
         $driver = new FaultyDriver();
         $manager = new JobQueue($driver, backoff: new ZeroBackoff());
@@ -76,7 +81,8 @@ final class QueueWorkerTest extends TestCase
         self::assertCount(2, $driver->acknowledged);
     }
 
-    public function testAWorkerOverItsMemoryLimitStopsAfterTheJobInHand(): void
+    #[Test]
+    public function aWorkerOverItsMemoryLimitStopsAfterTheJobInHand(): void
     {
         [$driver, $manager, $handler] = $this->setUpQueue(jobs: 3);
         $worker = new QueueWorker($manager, new QueueConfiguration(workerMinSleepMs: 1.0, workerMaxSleepMs: 2.0, workerMemoryLimitMb: 1));
@@ -88,7 +94,8 @@ final class QueueWorkerTest extends TestCase
         self::assertFalse($worker->isRunning());
     }
 
-    public function testABusyQueueIsNotThrottledByThePollInterval(): void
+    #[Test]
+    public function aBusyQueueIsNotThrottledByThePollInterval(): void
     {
         [$driver, $manager, $handler] = $this->setUpQueue(jobs: 40);
         $worker = new QueueWorker($manager, new QueueConfiguration(workerMinSleepMs: 200.0, workerMaxSleepMs: 200.0));
@@ -101,7 +108,8 @@ final class QueueWorkerTest extends TestCase
         self::assertLessThan(0.5, microtime(true) - $start, 'sleeping 200 ms after each job would take 8 s');
     }
 
-    public function testMaxJobsCountsTheJobsOfEachRun(): void
+    #[Test]
+    public function maxJobsCountsTheJobsOfEachRun(): void
     {
         [$driver, $manager, $handler] = $this->setUpQueue(jobs: 5);
         $worker = $this->worker($manager);
@@ -114,7 +122,8 @@ final class QueueWorkerTest extends TestCase
         self::assertSame(1, $driver->size('default'));
     }
 
-    public function testAListenerThatThrowsDoesNotStopTheWorker(): void
+    #[Test]
+    public function aListenerThatThrowsDoesNotStopTheWorker(): void
     {
         [, $manager, $handler] = $this->setUpQueue(jobs: 1);
         $metrics = new InMemoryMetricsCollector();
@@ -128,7 +137,8 @@ final class QueueWorkerTest extends TestCase
         self::assertSame(2, (int) ($metrics->snapshot()->counters['queue.events.listener_error'] ?? 0));
     }
 
-    public function testEveryEmptyPollIsReported(): void
+    #[Test]
+    public function everyEmptyPollIsReported(): void
     {
         $events = new RecordingEvents();
         $driver = new FaultyDriver();
@@ -142,14 +152,16 @@ final class QueueWorkerTest extends TestCase
         self::assertSame(['started:default', 'empty', 'empty', 'stopped'], $events->calls);
     }
 
-    public function testTheWorkerIdNamesItsKind(): void
+    #[Test]
+    public function theWorkerIdNamesItsKind(): void
     {
         [, $manager] = $this->setUpQueue(jobs: 0);
 
         self::assertMatchesRegularExpression('/^worker-[0-9a-f]{8}$/', $this->worker($manager)->workerId);
     }
 
-    public function testIdlePollsBackOffFromTheMinimumInterval(): void
+    #[Test]
+    public function idlePollsBackOffFromTheMinimumInterval(): void
     {
         [$driver, $manager, $handler] = $this->setUpQueue(jobs: 1);
         $driver->popFailures = 3; // three empty polls: 10, 20 and 40 ms of sleep
@@ -164,7 +176,8 @@ final class QueueWorkerTest extends TestCase
         self::assertLessThan(0.5, $elapsed);
     }
 
-    public function testWithoutALimitTheWorkerRunsUntilStopped(): void
+    #[Test]
+    public function withoutALimitTheWorkerRunsUntilStopped(): void
     {
         /** @var QueueWorker|null $worker set below, before the worker runs a job */
         $worker = null;
@@ -185,7 +198,8 @@ final class QueueWorkerTest extends TestCase
         self::assertSame([1, 1, 3], [$snapshot->counters['queue.worker.started'] ?? 0, $snapshot->counters['queue.worker.stopped'] ?? 0, $snapshot->gauges['queue.worker.jobs_processed'] ?? 0]);
     }
 
-    public function testWithoutListenersNothingCountsAsAListenerError(): void
+    #[Test]
+    public function withoutListenersNothingCountsAsAListenerError(): void
     {
         [, $manager] = $this->setUpQueue(jobs: 1);
         $metrics = new InMemoryMetricsCollector();
@@ -195,7 +209,8 @@ final class QueueWorkerTest extends TestCase
         self::assertArrayNotHasKey('queue.events.listener_error', $metrics->snapshot()->counters);
     }
 
-    public function testAListenerThatThrowsIsSurvivedWithoutMetrics(): void
+    #[Test]
+    public function aListenerThatThrowsIsSurvivedWithoutMetrics(): void
     {
         [, $manager, $handler] = $this->setUpQueue(jobs: 1);
 
@@ -204,7 +219,8 @@ final class QueueWorkerTest extends TestCase
         self::assertSame(1, $handler->calls);
     }
 
-    public function testEachJobLeavesAnEmptyContextBehind(): void
+    #[Test]
+    public function eachJobLeavesAnEmptyContextBehind(): void
     {
         $storage = new InMemoryContextStorage();
         $driver = new FaultyDriver();

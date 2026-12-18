@@ -10,7 +10,7 @@ use KaririCode\Queue\Core\Driver\MemoryDriver;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Core\JobResult;
 use KaririCode\Queue\Enum\JobPriority;
-use KaririCode\Queue\Exception\UnprocessableJobException;
+use KaririCode\Queue\Exception\PermanentFailureException;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
 use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
 use KaririCode\Queue\Tests\Fixture\RecordingEvents;
@@ -21,6 +21,7 @@ use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -32,7 +33,8 @@ final class JobQueueObservabilityTest extends TestCase
 {
     use ReadsMetrics;
 
-    public function testEveryStepIsCountedAndTimed(): void
+    #[Test]
+    public function everyStepIsCountedAndTimed(): void
     {
         $metrics = new InMemoryMetricsCollector();
         $driver = new FaultyDriver();
@@ -59,7 +61,8 @@ final class JobQueueObservabilityTest extends TestCase
         }
     }
 
-    public function testEveryJobOfABatchIsAnnounced(): void
+    #[Test]
+    public function everyJobOfABatchIsAnnounced(): void
     {
         $events = new RecordingEvents();
         $queue = new JobQueue(new FaultyDriver(), telemetry: new QueueTelemetry(events: $events));
@@ -69,7 +72,8 @@ final class JobQueueObservabilityTest extends TestCase
         self::assertSame(['dispatched', 'dispatched', 'dispatched'], $events->calls);
     }
 
-    public function testWithoutListenersNothingCountsAsAListenerError(): void
+    #[Test]
+    public function withoutListenersNothingCountsAsAListenerError(): void
     {
         $metrics = new InMemoryMetricsCollector();
         $queue = new JobQueue(new FaultyDriver(), telemetry: new QueueTelemetry(metrics: $metrics));
@@ -81,7 +85,8 @@ final class JobQueueObservabilityTest extends TestCase
         self::assertSame(0, self::counter($metrics, 'queue.events.listener_error'));
     }
 
-    public function testEveryFaultPathWorksWithNothingObserving(): void
+    #[Test]
+    public function everyFaultPathWorksWithNothingObserving(): void
     {
         $driver = new FaultyDriver();
         $queue = new JobQueue($driver, backoff: new ZeroBackoff());
@@ -101,7 +106,7 @@ final class JobQueueObservabilityTest extends TestCase
 
         $permanent = new JobQueue($driver);
         $permanent->registerHandler(SampleJob::class, new ScriptedHandler(onHandle: static function (): void {
-            throw UnprocessableJobException::permanentFailure('j', new \LogicException('bad input'));
+            throw PermanentFailureException::ofJob('j', new \LogicException('bad input'));
         }));
         $permanent->dispatch(new SampleJob('permanent'));
         $results[] = $permanent->processNext();
@@ -123,7 +128,8 @@ final class JobQueueObservabilityTest extends TestCase
         self::assertCount(3, $driver->deadLettered, 'the failed retry push, the job out of retries and the permanent failure; the lost write is not');
     }
 
-    public function testANamedQueueIsUsedThroughout(): void
+    #[Test]
+    public function aNamedQueueIsUsedThroughout(): void
     {
         $queue = new JobQueue(new MemoryDriver()); // counts batches, which FaultyDriver does not
         $queue->registerHandler(SampleJob::class, new ScriptedHandler());
@@ -141,7 +147,8 @@ final class JobQueueObservabilityTest extends TestCase
         self::assertNull($queue->tryPop());
     }
 
-    public function testWithoutOptionsAJobIsNotDelayed(): void
+    #[Test]
+    public function withoutOptionsAJobIsNotDelayed(): void
     {
         $queue = new JobQueue(new FaultyDriver());
 
@@ -158,7 +165,8 @@ final class JobQueueObservabilityTest extends TestCase
     }
 
     #[DataProvider('backoffDelays')]
-    public function testRetryDelaysRoundUpToWholeSeconds(int $delayMs, int $seconds): void
+    #[Test]
+    public function retryDelaysRoundUpToWholeSeconds(int $delayMs, int $seconds): void
     {
         $events = new RecordingEvents();
         $queue = new JobQueue(new FaultyDriver(), telemetry: new QueueTelemetry(events: $events), backoff: new FixedBackoff($delayMs));
@@ -171,7 +179,8 @@ final class JobQueueObservabilityTest extends TestCase
         self::assertSame($seconds, $queue->driver->find('default', $envelope->id->value)?->delaySeconds);
     }
 
-    public function testTheDeadLetterCarriesTheReasonTheJobFailedWith(): void
+    #[Test]
+    public function theDeadLetterCarriesTheReasonTheJobFailedWith(): void
     {
         $driver = new FaultyDriver();
         $queue = new JobQueue($driver);

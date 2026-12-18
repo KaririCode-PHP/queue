@@ -14,6 +14,7 @@ use KaririCode\Queue\Core\Middleware\RetryMiddleware;
 use KaririCode\Queue\Enum\JobPriority;
 use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Exception\DriverFailureException;
+use KaririCode\Queue\Exception\PushFailedException;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
 use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
 use KaririCode\Queue\Tests\Fixture\RecordingEvents;
@@ -24,6 +25,7 @@ use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(JobQueue::class)]
@@ -44,7 +46,8 @@ final class JobQueueTest extends TestCase
         $this->manager = new JobQueue($this->driver, telemetry: new QueueTelemetry(metrics: $this->metrics), backoff: new ZeroBackoff());
     }
 
-    public function testDispatchEnqueuesAPendingEnvelopeOnTheDefaultQueue(): void
+    #[Test]
+    public function dispatchEnqueuesAPendingEnvelopeOnTheDefaultQueue(): void
     {
         $envelope = $this->manager->dispatch(new SampleJob());
 
@@ -53,12 +56,14 @@ final class JobQueueTest extends TestCase
         self::assertSame(1, $this->driver->size('default'));
     }
 
-    public function testProcessNextReturnsNullWhenTheQueueIsEmpty(): void
+    #[Test]
+    public function processNextReturnsNullWhenTheQueueIsEmpty(): void
     {
         self::assertNull($this->manager->processNext());
     }
 
-    public function testSuccessfulJobIsAcknowledged(): void
+    #[Test]
+    public function successfulJobIsAcknowledged(): void
     {
         $handler = $this->handler();
         $this->manager->dispatch(new SampleJob());
@@ -71,7 +76,8 @@ final class JobQueueTest extends TestCase
         self::assertSame(1, self::counter($this->metrics, 'queue.job.completed'));
     }
 
-    public function testFailingJobRunsMaxRetriesPlusOneTimesThenDeadLetters(): void
+    #[Test]
+    public function failingJobRunsMaxRetriesPlusOneTimesThenDeadLetters(): void
     {
         $handler = $this->handler(failures: PHP_INT_MAX);
         $this->manager->dispatch(new SampleJob(), new DispatchOptions(maxRetries: 2));
@@ -85,7 +91,8 @@ final class JobQueueTest extends TestCase
         self::assertSame(2, self::counter($this->metrics, 'queue.job.retried'));
     }
 
-    public function testPermanentFailureSkipsRetriesAndKeepsTheRootCause(): void
+    #[Test]
+    public function permanentFailureSkipsRetriesAndKeepsTheRootCause(): void
     {
         $handler = $this->handler(failures: PHP_INT_MAX);
         $this->manager->addMiddleware(new RetryMiddleware(static fn(\Throwable $e): bool => false));
@@ -99,7 +106,8 @@ final class JobQueueTest extends TestCase
         self::assertSame(1, self::counter($this->metrics, 'queue.job.permanent_failure'));
     }
 
-    public function testMissingHandlerGoesStraightToDeadLetter(): void
+    #[Test]
+    public function missingHandlerGoesStraightToDeadLetter(): void
     {
         $this->manager->dispatch(new SampleJob(), new DispatchOptions(maxRetries: 5));
 
@@ -110,7 +118,8 @@ final class JobQueueTest extends TestCase
         self::assertCount(1, $this->driver->deadLettered);
     }
 
-    public function testPopFailureIsReportedAsNoWorkInsteadOfThrowing(): void
+    #[Test]
+    public function popFailureIsReportedAsNoWorkInsteadOfThrowing(): void
     {
         $handler = $this->handler();
         $this->manager->dispatch(new SampleJob());
@@ -122,7 +131,8 @@ final class JobQueueTest extends TestCase
         self::assertSame(1, $handler->calls);
     }
 
-    public function testAcknowledgementFailureNeverRerunsASuccessfulJob(): void
+    #[Test]
+    public function acknowledgementFailureNeverRerunsASuccessfulJob(): void
     {
         $handler = $this->handler();
         $this->manager->dispatch(new SampleJob());
@@ -136,7 +146,8 @@ final class JobQueueTest extends TestCase
         self::assertSame(1, self::counter($this->metrics, 'queue.driver.ack_error'));
     }
 
-    public function testDeadLetterFailureDoesNotEscapeProcessNext(): void
+    #[Test]
+    public function deadLetterFailureDoesNotEscapeProcessNext(): void
     {
         $this->handler(failures: PHP_INT_MAX);
         $this->manager->dispatch(new SampleJob(), new DispatchOptions(maxRetries: 0));
@@ -148,7 +159,8 @@ final class JobQueueTest extends TestCase
         self::assertSame(1, self::counter($this->metrics, 'queue.driver.dead_letter_error'));
     }
 
-    public function testRetryPushFailureFallsBackToDeadLetter(): void
+    #[Test]
+    public function retryPushFailureFallsBackToDeadLetter(): void
     {
         $this->handler(failures: PHP_INT_MAX);
         $this->manager->dispatch(new SampleJob(), new DispatchOptions(maxRetries: 3));
@@ -160,7 +172,8 @@ final class JobQueueTest extends TestCase
         self::assertCount(1, $this->driver->deadLettered);
     }
 
-    public function testFirstMiddlewareAddedIsTheOutermost(): void
+    #[Test]
+    public function firstMiddlewareAddedIsTheOutermost(): void
     {
         $trace = [];
         $this->handler(onHandle: static function () use (&$trace): void {
@@ -175,7 +188,8 @@ final class JobQueueTest extends TestCase
         self::assertSame(['a:before', 'b:before', 'handler', 'b:after', 'a:after'], $trace);
     }
 
-    public function testDispatchWrapsForeignDriverErrors(): void
+    #[Test]
+    public function dispatchWrapsForeignDriverErrors(): void
     {
         $this->driver->pushError = new \RuntimeException('connection refused');
 
@@ -183,9 +197,10 @@ final class JobQueueTest extends TestCase
         $this->manager->dispatch(new SampleJob());
     }
 
-    public function testDispatchDoesNotWrapDriverExceptionsTwice(): void
+    #[Test]
+    public function dispatchDoesNotWrapDriverExceptionsTwice(): void
     {
-        $original = DriverFailureException::pushFailed('default', new \RuntimeException('down'));
+        $original = PushFailedException::onQueue('default', new \RuntimeException('down'));
         $this->driver->pushError = $original;
 
         try {
@@ -196,7 +211,8 @@ final class JobQueueTest extends TestCase
         }
     }
 
-    public function testLifecycleEventsFollowTheJob(): void
+    #[Test]
+    public function lifecycleEventsFollowTheJob(): void
     {
         $events = new RecordingEvents();
         $manager = new JobQueue($this->driver, telemetry: new QueueTelemetry(metrics: $this->metrics, events: $events), backoff: new ZeroBackoff());
@@ -210,7 +226,8 @@ final class JobQueueTest extends TestCase
     }
 
     /** ADR-018: a rate limit says when to come back, and the retry waits that long. */
-    public function testARateLimitedJobIsRetriedNoSoonerThanItsDelay(): void
+    #[Test]
+    public function aRateLimitedJobIsRetriedNoSoonerThanItsDelay(): void
     {
         $events = new RecordingEvents();
         $manager = new JobQueue($this->driver, telemetry: new QueueTelemetry(metrics: $this->metrics, events: $events), backoff: new ZeroBackoff());
@@ -229,7 +246,8 @@ final class JobQueueTest extends TestCase
         self::assertSame(['dispatched', 'failed', 'retried:30'], $events->calls);
     }
 
-    public function testFailingListenerNeverAffectsTheJob(): void
+    #[Test]
+    public function failingListenerNeverAffectsTheJob(): void
     {
         $manager = new JobQueue($this->driver, telemetry: new QueueTelemetry(metrics: $this->metrics, events: new RecordingEvents(explode: true)), backoff: new ZeroBackoff());
         $manager->registerHandler(SampleJob::class, new ScriptedHandler());
@@ -240,7 +258,8 @@ final class JobQueueTest extends TestCase
         self::assertSame(0, $this->driver->size('default'));
     }
 
-    public function testDispatchUsesTheConfiguredDefaults(): void
+    #[Test]
+    public function dispatchUsesTheConfiguredDefaults(): void
     {
         $manager = new JobQueue($this->driver, config: new QueueConfiguration(
             name: 'mail',
@@ -256,7 +275,8 @@ final class JobQueueTest extends TestCase
         self::assertSame(1, $this->driver->size('mail'));
     }
 
-    public function testExplicitArgumentsOverrideTheConfiguredDefaults(): void
+    #[Test]
+    public function explicitArgumentsOverrideTheConfiguredDefaults(): void
     {
         $manager = new JobQueue($this->driver, config: new QueueConfiguration(defaultPriority: JobPriority::High, defaultMaxRetries: 7));
 

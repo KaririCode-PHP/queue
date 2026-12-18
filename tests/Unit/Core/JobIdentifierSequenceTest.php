@@ -8,13 +8,15 @@ use KaririCode\Queue\Core\JobIdentifierSequence;
 use KaririCode\Queue\Exception\InvalidInputException;
 use KaririCode\Queue\Tests\Fixture\FixedEngine;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Random\Randomizer;
 
 #[CoversClass(JobIdentifierSequence::class)]
 final class JobIdentifierSequenceTest extends TestCase
 {
-    public function testIdentifiersFromOneMillisecondFollowIssueOrder(): void
+    #[Test]
+    public function identifiersFromOneMillisecondFollowIssueOrder(): void
     {
         $sequence = new JobIdentifierSequence();
         $now = self::at('1759320000.123');
@@ -30,7 +32,8 @@ final class JobIdentifierSequenceTest extends TestCase
         self::assertSame(\sprintf('%012x', 1_759_320_000_123), str_replace('-', '', substr($ids[0], 0, 13)));
     }
 
-    public function testAClockThatStepsBackKeepsTheLatestMillisecond(): void
+    #[Test]
+    public function aClockThatStepsBackKeepsTheLatestMillisecond(): void
     {
         $sequence = new JobIdentifierSequence();
         $later = $sequence->next(self::at('1759320000.050'))->value;
@@ -40,14 +43,16 @@ final class JobIdentifierSequenceTest extends TestCase
         self::assertSame(substr($later, 0, 13), substr($earlier, 0, 13), 'still on the latest millisecond');
     }
 
-    public function testAnInstantBeforeTheEpochIsRefused(): void
+    #[Test]
+    public function anInstantBeforeTheEpochIsRefused(): void
     {
         $this->expectException(InvalidInputException::class);
 
         (new JobIdentifierSequence())->next(new \DateTimeImmutable('1969-12-31 23:59:59'));
     }
 
-    public function testTheCounterAndTheRandomTailSitWhereMethodOnePutsThem(): void
+    #[Test]
+    public function theCounterAndTheRandomTailSitWhereMethodOnePutsThem(): void
     {
         // Seed draw: 0xEFCDAB8967452301 masked to 41 bits = 0x18967452301; tail draws: 0xFFFFFFFF, then 0x67452301
         $sequence = new JobIdentifierSequence(new Randomizer(new FixedEngine(["\x01\x23\x45\x67\x89\xab\xcd\xef", "\xff\xff\xff\xff\x00\x00\x00\x00"])));

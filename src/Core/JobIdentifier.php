@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Core;
 
+use KaririCode\Queue\Exception\InvalidIdentifierException;
 use KaririCode\Queue\Exception\InvalidInputException;
 use Random\Randomizer;
 
@@ -17,7 +18,7 @@ use Random\Randomizer;
  *
  * Any RFC 9562 UUID is accepted when an ID is given (versions 1–8, variant
  * 10xx) and stored in lowercase; anything else raises
- * InvalidInputException::invalidIdentifier() (4024).
+ * InvalidIdentifierException::notUuid() (4024).
  *
  * at() fills everything after the millisecond at random, so IDs from one
  * millisecond sort arbitrarily; JobQueue issues its IDs through a
@@ -60,7 +61,7 @@ final readonly class JobIdentifier
         $normalized = strtolower($value);
 
         if (preg_match(self::PATTERN, $normalized) !== 1) {
-            throw InvalidInputException::invalidIdentifier($value);
+            throw InvalidIdentifierException::notUuid($value);
         }
 
         $this->value = $normalized;

@@ -4,45 +4,36 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Exception;
 
-use KaririCode\Exception\ConfigurationException;
+// ── Exception: UnprocessableJobException ─────────────────────────────
+// A job the queue cannot process (codes 4020, 4023).
+// ─────────────────────────────────────────────────────────────────────
 
 /**
- * A job that retrying cannot fix: no handler is registered for its class,
- * or its failure was classified as permanent. JobQueue sends such a job
- * straight to the dead-letter queue and records the root cause.
+ * A job class without a handler, or a job that failed permanently. Both
+ * are Configuration; RetryMiddleware lets them through unchanged, and the
+ * job goes to the dead-letter queue.
  *
- * ARFA 1.3: P5. Spec V4.3.3: final, a kariricode/contract Configuration
- * failure — never Runtime, so a retry predicate leaves it alone — built by
- * named constructors.
+ * Implemented by the final failures HandlerNotFoundException (QU_4020),
+ * PermanentFailureException (QU_4023). Since 6.0.0 it is an interface:
+ * each failure is its own final class (ADR-019), and a catch of this name
+ * keeps working.
  *
- * Preconditions: none.
+ * Preconditions: implemented only by the final exceptions of this
+ * namespace.
  *
- * Thread-safety: an exception belongs to the call that threw it.
+ * Thread-safety: an interface.
  *
  * Side effects: none.
  *
  * Example:
  *
- *     throw UnprocessableJobException::permanentFailure($envelope->id->value, $error); // no retry
+ *     try { $queue->processEnvelope('mail', $envelope); } catch (UnprocessableJobException $e) { $deadLetters->add($envelope); }
  *
- * References: KaririCode Spec V4.3.3 §8.4, E-047; ADR-005; ADR-008; ADR-012.
+ * References: KaririCode Specification 4.8.1 §8.4; ADR-005, ADR-008; ADR-012,
+ * ADR-019.
  *
  * @see https://github.com/KaririCode-PHP/exception/blob/main/CODE-BLOCKS.md
  *
  * @api
  */
-final class UnprocessableJobException extends ConfigurationException
-{
-    /**
-     * @param string $jobClass the class of the job, named by the application
-     */
-    public static function handlerNotFound(string $jobClass): self
-    {
-        return new self(QuCode::HandlerNotFound, sprintf('No handler is registered for job class %s.', self::quote($jobClass)));
-    }
-
-    public static function permanentFailure(string $jobId, \Throwable $cause): self
-    {
-        return new self(errorCode: QuCode::PermanentFailure, message: sprintf('Job %s failed permanently; the cause is chained.', self::quote($jobId)), previous: $cause);
-    }
-}
+interface UnprocessableJobException extends QueueException {}

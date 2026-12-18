@@ -7,6 +7,7 @@ namespace KaririCode\Queue\Core\Middleware;
 use KaririCode\AsyncPrimitives\Core\Retry\RetryConfiguration;
 use KaririCode\Queue\Contract\JobMiddleware;
 use KaririCode\Queue\Core\JobEnvelope;
+use KaririCode\Queue\Exception\PermanentFailureException;
 use KaririCode\Queue\Exception\UnprocessableJobException;
 
 /**
@@ -16,7 +17,7 @@ use KaririCode\Queue\Exception\UnprocessableJobException;
  * JobQueue, the only place that knows the attempt count and the
  * driver. This middleware answers a single question: should this failure
  * be retried at all? When the predicate rejects an exception, it is
- * wrapped in UnprocessableJobException::permanentFailure() and the job goes
+ * wrapped in PermanentFailureException::ofJob() and the job goes
  * straight
  * to the dead-letter queue, keeping the original error as the previous
  * exception (ADR-008).
@@ -47,8 +48,8 @@ use KaririCode\Queue\Exception\UnprocessableJobException;
  *
  * References: ADR-004 (Middleware Pipeline over Stamp and Trait Patterns);
  * ADR-012 (Exceptions, the QU Code Block 4000–4099 and the Service
- * Provider); ADR-018 (Retry by Category); KaririCode Specification
- * ADR-001 (decision 4).
+ * Provider); ADR-018 (Retry by Category); ADR-019 (One Final Class per
+ * Failure); KaririCode Specification ADR-001 (decision 4).
  *
  * @see https://symfony.com/doc/current/messenger.html#retries-failures
  *
@@ -59,14 +60,14 @@ use KaririCode\Queue\Exception\UnprocessableJobException;
 final class RetryMiddleware implements JobMiddleware
 {
     /** @var (\Closure(\Throwable): bool)|null */
-    private readonly ?\Closure $isRetriable;
+    private readonly ?\Closure $predicate;
 
     /**
      * @param (callable(\Throwable): bool)|null $isRetriable
      */
     public function __construct(?callable $isRetriable = null)
     {
-        $this->isRetriable = $isRetriable === null ? null : $isRetriable(...);
+        $this->predicate = $isRetriable === null ? null : $isRetriable(...);
     }
 
     #[\Override]
@@ -79,12 +80,12 @@ final class RetryMiddleware implements JobMiddleware
                 throw $throwable;
             }
 
-            $retriable = $this->isRetriable !== null
-                ? ($this->isRetriable)($throwable)
+            $retriable = $this->predicate !== null
+                ? ($this->predicate)($throwable)
                 : RetryConfiguration::isTransient($throwable);
 
             if (!$retriable) {
-                throw UnprocessableJobException::permanentFailure($envelope->id->value, $throwable);
+                throw PermanentFailureException::ofJob($envelope->id->value, $throwable);
             }
 
             throw $throwable;

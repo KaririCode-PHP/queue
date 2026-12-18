@@ -11,12 +11,14 @@ use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(JobEnvelope::class)]
 final class JobEnvelopeTest extends TestCase
 {
-    public function testTransformersReturnNewInstancesAndKeepTheOriginal(): void
+    #[Test]
+    public function transformersReturnNewInstancesAndKeepTheOriginal(): void
     {
         $envelope = new JobEnvelope(job: new SampleJob(), id: JobIdentifier::at(new \DateTimeImmutable()), createdAt: new \DateTimeImmutable());
         $failed = $envelope->withFailed('boom', new \DateTimeImmutable());
@@ -28,7 +30,8 @@ final class JobEnvelopeTest extends TestCase
         self::assertTrue((new \ReflectionClass(JobEnvelope::class))->isReadOnly());
     }
 
-    public function testStampsAreImmutable(): void
+    #[Test]
+    public function stampsAreImmutable(): void
     {
         $envelope = new JobEnvelope(job: new SampleJob(), id: JobIdentifier::at(new \DateTimeImmutable()), createdAt: new \DateTimeImmutable());
         $stamped = $envelope->withStamp('timeout', 5);
@@ -38,7 +41,8 @@ final class JobEnvelopeTest extends TestCase
     }
 
     #[DataProvider('retryBudgets')]
-    public function testMaxRetriesCountsRetriesAfterTheFirstRun(int $maxRetries, int $expectedRuns): void
+    #[Test]
+    public function maxRetriesCountsRetriesAfterTheFirstRun(int $maxRetries, int $expectedRuns): void
     {
         $envelope = new JobEnvelope(job: new SampleJob(), id: JobIdentifier::at(new \DateTimeImmutable()), createdAt: new \DateTimeImmutable(), maxRetries: $maxRetries);
         $runs = 0;
@@ -80,7 +84,8 @@ final class JobEnvelopeTest extends TestCase
      * @param array<string, mixed>               $changed
      */
     #[DataProvider('transformers')]
-    public function testATransformerChangesOnlyItsFields(\Closure $transform, array $changed): void
+    #[Test]
+    public function aTransformerChangesOnlyItsFields(\Closure $transform, array $changed): void
     {
         $envelope = self::fullyPopulated();
 
@@ -91,7 +96,8 @@ final class JobEnvelopeTest extends TestCase
         self::assertEquals(self::fullyPopulated(), $envelope, 'the original is unchanged');
     }
 
-    public function testQueriesReadTheEnvelope(): void
+    #[Test]
+    public function queriesReadTheEnvelope(): void
     {
         $envelope = self::fullyPopulated();
 

@@ -6,39 +6,48 @@ namespace KaririCode\Queue\Exception;
 
 use KaririCode\Exception\ConfigurationException;
 
+// ── Exception: WorkerMisuseException ─────────────────────────────────
+// A job that suspended its fiber outside the worker's control (code 4033).
+// ─────────────────────────────────────────────────────────────────────
+
 /**
- * A job used its worker in a way the worker cannot serve: under
- * FiberQueueWorker, it suspended its fiber outside JobFibers::cooperate(),
- * where no event loop will resume it. The worker records it as the cause
- * of a permanent failure.
+ * A job suspended its fiber outside JobFibers::cooperate() in a worker
+ * with no event loop to resume it. Only a change of the job, or a worker
+ * with an event loop, fixes it (E-076); FiberQueueWorker chains it to the
+ * job's PermanentFailureException.
  *
- * ARFA 1.3: P5. Spec V4.3.3: final, a kariricode/contract Configuration
- * failure, built by named constructors.
+ * One final class per failure (KaririCode Specification 4.8.1 §8.4,
+ * ADR-019): a kariricode/contract Configuration failure, code QU_4033
+ * (QuCode::ForeignSuspension). Its private constructor fixes the code;
+ * each named constructor states one rule.
  *
- * Preconditions: none.
+ * Preconditions: built only by its named constructors; a message states
+ * the rule and never repeats a value a client supplied (E-047).
  *
- * Thread-safety: an exception belongs to the call that threw it.
+ * Thread-safety: an exception, created per failure.
  *
  * Side effects: none.
  *
  * Example:
  *
- *     // a job that calls \Fiber::suspend() under FiberQueueWorker
- *     // fails permanently with WorkerMisuseException 4033 as its cause
+ *     Fiber::suspend();   // inside a job, under FiberQueueWorker: WorkerMisuseException QU_4033
  *
- * References: KaririCode Spec V4.3.3 §8.4; ADR-005; ADR-012.
+ * References: ADR-005 (fiber-native workers); KaririCode Specification
+ * 4.8.1 §8.4; ADR-012, ADR-019.
  *
- * @see https://www.php.net/manual/en/class.fiber.php
+ * @see https://github.com/KaririCode-PHP/exception/blob/main/CODE-BLOCKS.md
  *
  * @api
  */
-final class WorkerMisuseException extends ConfigurationException
+final class WorkerMisuseException extends ConfigurationException implements QueueException
 {
+    private function __construct(string $message)
+    {
+        parent::__construct(errorCode: QuCode::ForeignSuspension, message: $message);
+    }
+
     public static function foreignSuspension(): self
     {
-        return new self(
-            QuCode::ForeignSuspension,
-            'The job suspended its fiber outside JobFibers::cooperate(); no event loop runs in this worker to resume it. Use EventLoopWorker for event-loop I/O.',
-        );
+        return new self('The job suspended its fiber outside JobFibers::cooperate(); no event loop runs in this worker to resume it. Use EventLoopWorker for event-loop I/O.');
     }
 }

@@ -13,6 +13,7 @@ use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\RequiresFunction;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(TimeoutMiddleware::class)]
@@ -21,7 +22,8 @@ final class TimeoutMiddlewareTest extends TestCase
     use ReadsMetrics;
 
     #[RequiresFunction('pcntl_alarm')]
-    public function testHardTimeoutInterruptsARunningJob(): void
+    #[Test]
+    public function hardTimeoutInterruptsARunningJob(): void
     {
         $middleware = new TimeoutMiddleware();
         $start = microtime(true);
@@ -41,7 +43,8 @@ final class TimeoutMiddlewareTest extends TestCase
     }
 
     #[RequiresFunction('pcntl_alarm')]
-    public function testSignalStateIsRestoredAfterTheJob(): void
+    #[Test]
+    public function signalStateIsRestoredAfterTheJob(): void
     {
         $handlerBefore = pcntl_signal_get_handler(\SIGALRM);
         $asyncBefore = pcntl_async_signals();
@@ -53,7 +56,8 @@ final class TimeoutMiddlewareTest extends TestCase
         self::assertSame(0, pcntl_alarm(0), 'no alarm may be left pending');
     }
 
-    public function testOverrunInsideAFiberIsRecordedButDoesNotFailTheJob(): void
+    #[Test]
+    public function overrunInsideAFiberIsRecordedButDoesNotFailTheJob(): void
     {
         $metrics = new InMemoryMetricsCollector();
         $middleware = new TimeoutMiddleware(timeoutSeconds: 0.01, metrics: $metrics);
@@ -70,7 +74,8 @@ final class TimeoutMiddlewareTest extends TestCase
         self::assertSame(1, self::counter($metrics, 'queue.job.timeout_overrun'));
     }
 
-    public function testAnOverrunWithoutMetricsIsNotAnError(): void
+    #[Test]
+    public function anOverrunWithoutMetricsIsNotAnError(): void
     {
         $middleware = new TimeoutMiddleware(timeoutSeconds: 0.01);
         $ran = false;
@@ -87,7 +92,8 @@ final class TimeoutMiddlewareTest extends TestCase
         self::assertTrue($fiber->isTerminated(), 'finished late, not failed');
     }
 
-    public function testATimeoutExceptionThrownByTheJobIsAFailureNotAnOverrun(): void
+    #[Test]
+    public function aTimeoutExceptionThrownByTheJobIsAFailureNotAnOverrun(): void
     {
         $metrics = new InMemoryMetricsCollector();
         $middleware = new TimeoutMiddleware(timeoutSeconds: 60.0, metrics: $metrics);
@@ -113,7 +119,8 @@ final class TimeoutMiddlewareTest extends TestCase
         }
     }
 
-    public function testNonPositiveTimeoutDisablesTheMiddleware(): void
+    #[Test]
+    public function nonPositiveTimeoutDisablesTheMiddleware(): void
     {
         $ran = false;
 

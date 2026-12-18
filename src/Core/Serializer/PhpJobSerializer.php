@@ -9,8 +9,8 @@ use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobIdentifier;
 use KaririCode\Queue\Enum\JobPriority;
 use KaririCode\Queue\Enum\JobStatus;
-use KaririCode\Queue\Exception\MalformedPayloadException;
-use KaririCode\Queue\Exception\SerializerMisuseException;
+use KaririCode\Queue\Exception\DecodeFailedException;
+use KaririCode\Queue\Exception\EncodeFailedException;
 
 /**
  * Native PHP serialization of the whole envelope.
@@ -68,7 +68,7 @@ final class PhpJobSerializer implements JobSerializer
         try {
             return \serialize($envelope);
         } catch (\Throwable $throwable) {
-            throw SerializerMisuseException::encodeFailed($envelope->id->value, $throwable);
+            throw EncodeFailedException::ofJob($envelope->id->value, $throwable);
         }
     }
 
@@ -82,7 +82,7 @@ final class PhpJobSerializer implements JobSerializer
         $result = UnserializeGuard::unserialize($payload, $allowed);
 
         if (!$result instanceof JobEnvelope) {
-            throw MalformedPayloadException::decodeFailed('payload did not deserialize to an allowed JobEnvelope');
+            throw DecodeFailedException::envelopeNotAllowed();
         }
 
         return $result;

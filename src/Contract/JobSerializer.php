@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace KaririCode\Queue\Contract;
 
 use KaririCode\Queue\Core\JobEnvelope;
+use KaririCode\Queue\Exception\MalformedPayloadException;
+use KaririCode\Queue\Exception\SerializerMisuseException;
 
 /**
  * Serializes and deserializes job envelopes for transport.

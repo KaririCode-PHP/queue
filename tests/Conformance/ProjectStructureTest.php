@@ -33,7 +33,7 @@ final class ProjectStructureTest extends TestCase
     }
 
     #[Test]
-    public function testsHoldOnlyTheSuitesAndWhatTheyShare(): void
+    public function theTestsHoldOnlyTheSuitesAndWhatTheyShare(): void
     {
         self::assertSame([], array_values(array_diff(self::folders('tests'), self::TESTS)));
     }

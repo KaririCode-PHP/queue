@@ -9,12 +9,14 @@ use KaririCode\Queue\Exception\InvalidConfigurationException;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(QueueConfiguration::class)]
 final class QueueConfigurationTest extends TestCase
 {
-    public function testTheDefaults(): void
+    #[Test]
+    public function theDefaults(): void
     {
         $config = new QueueConfiguration();
 
@@ -35,7 +37,8 @@ final class QueueConfigurationTest extends TestCase
         );
     }
 
-    public function testEveryBoundaryIsAccepted(): void
+    #[Test]
+    public function everyBoundaryIsAccepted(): void
     {
         $config = new QueueConfiguration(
             defaultMaxRetries: 0,
@@ -62,7 +65,8 @@ final class QueueConfigurationTest extends TestCase
 
     /** @param \Closure(): QueueConfiguration $build */
     #[DataProvider('invalidConfigurations')]
-    public function testRejectsInvalidValues(\Closure $build, string $field): void
+    #[Test]
+    public function rejectsInvalidValues(\Closure $build, string $field): void
     {
         $this->expectException(InvalidConfigurationException::class);
         $this->expectExceptionCode(4001);

@@ -12,6 +12,7 @@ use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Tests\Fixture\ManualClock;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -54,7 +55,8 @@ final class RedisFifoTest extends TestCase
         }
     }
 
-    public function testJobsDispatchedInOneMillisecondRunInDispatchOrder(): void
+    #[Test]
+    public function jobsDispatchedInOneMillisecondRunInDispatchOrder(): void
     {
         $driver = $this->driver();
         $queue = new JobQueue($driver);
@@ -66,7 +68,8 @@ final class RedisFifoTest extends TestCase
         self::assertSame(self::ids($dispatched), $this->drain($driver, (string) $dispatched[0]->queueName));
     }
 
-    public function testABatchRunsInTheOrderItWasGiven(): void
+    #[Test]
+    public function aBatchRunsInTheOrderItWasGiven(): void
     {
         $driver = $this->driver();
         $batch = (new JobQueue($driver))->dispatchBatch(array_map(static fn(int $i): SampleJob => new SampleJob(), range(1, 20)));

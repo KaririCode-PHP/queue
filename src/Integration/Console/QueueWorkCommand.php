@@ -75,7 +75,7 @@ final class QueueWorkCommand implements Command
         $maxJobs = $input->getOption('max-jobs', '0');
 
         if (!\is_string($maxJobs) || preg_match('/\A\d+\z/', $maxJobs) !== 1) {
-            $output->writeln('<error>✗ --max-jobs is a whole number from 0, such as 100; 0 runs until stopped.</error>');
+            $output->writeln('<e>✗ --max-jobs is a whole number from 0, such as 100; 0 runs until stopped.</e>');
 
             return ExitCode::Failure;
         }
@@ -88,7 +88,7 @@ final class QueueWorkCommand implements Command
             $this->worker = $worker;
             $worker->run(maxJobs: (int) $maxJobs);
         } catch (ExceptionInterface $e) {
-            $output->writeln('<error>✗ ' . AnsiFormatter::escape($e->getMessage()) . '</error>');
+            $output->writeln('<e>✗ ' . AnsiFormatter::escape($e->getMessage()) . '</e>');
 
             return ExitCode::Failure;
         }

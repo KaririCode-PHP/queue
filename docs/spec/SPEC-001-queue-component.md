@@ -36,6 +36,8 @@ clock, durations from `hrtime()`, randomness from `Random\Randomizer`.
 | `Contract` | `ObservableWorker` | `Stoppable` plus `$workerId`, `$processedCount`, `$failedCount` |
 | `Contract` | `Worker` | `ObservableWorker` plus a blocking `run(int $maxJobs = 0)` (§9) |
 | `Contract` | `WorkerEventHandler` | Lifecycle callbacks (§12.2) |
+| `Contract` | `Inbox` | Transactional receipt and business effect |
+| `ValueObject` | `InboxKey` | Tenant, consumer, operation and business identity |
 | `Contract` | `LeaseHeartbeat` | Cooperative ownership checks (§7.3) |
 | `Contract` | `ContextPropagator` | `capture()` and `restore()` of context headers (§10) |
 | `Core` | `JobQueue` | Dispatch, processing, retries, dead letters (§4, §5) |
@@ -299,8 +301,7 @@ nothing.
   4001.
 - `find()` sees waiting and reserved jobs; `remove()` removes a waiting job
   and counts a batch member as cancelled; `move()` moves a waiting job to
-  another queue and refuses batch members; `retryFailed()` puts a dead letter
-  back in line before removing it from the dead-letter list.
+  another queue and refuses batch members; `retryFailed()` atomically transfers the exact dead letter to ready and decrements the failed batch count on Redis.
 - Batch progress is counted by the driver, once per job, in the same atomic
   step that settles it. `BatchProgress` refuses counts that do not add up
   (`MalformedPayloadException` 4016).

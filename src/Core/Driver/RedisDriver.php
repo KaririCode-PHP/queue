@@ -311,19 +311,32 @@ final class RedisDriver implements QueueDriver, LeaseHeartbeat
         return 1
         LUA;
 
-    /**
-     * Drop a dead letter that was put back in line, and uncount it as failed.
-     *
-     * KEYS: failed, batch
-     * ARGV: dead-letter payload, '1' to uncount it ('' for none), batch TTL
-     */
-    private const string RETRY_FAILED_SCRIPT = <<<'LUA'
-        local removed = redis.call('LREM', KEYS[1], 1, ARGV[1])
-        if removed == 1 and ARGV[2] ~= '' then
-            redis.call('HINCRBY', KEYS[2], 'failed', -1)
-            redis.call('EXPIRE', KEYS[2], ARGV[3])
+    // Compare the exact serialized entry and requeue inside one Redis call.
+    // Never remove a dead letter when a live copy or invalid counter exists.
+    private const string RETRY_FAILED_SCRIPT = self::LEASE . <<<'LUA'
+        local id = ARGV[4]
+        if redis.call('HEXISTS',KEYS[1],id) == 1 then return 0 end
+        for i=2,4 do
+            if redis.call('ZSCORE',KEYS[i],id) then return 0 end
         end
-        return removed
+        redis.call('HLEN',KEYS[5])
+        if not redis.call('LPOS',KEYS[6],ARGV[1]) then return 0 end
+        if ARGV[2] ~= '' then
+            local count = redis.call('HGET',KEYS[7],'failed')
+            if not count or not string.match(count,'^[1-9]%d*$') or #count > 13 then
+                return redis.error_reply('INVALID_BATCH_COUNTER')
+            end
+        end
+        local score = string.format('%.0f',now - tonumber(ARGV[5]))
+        redis.call('HSET',KEYS[1],id,score .. '|' .. ARGV[6])
+        redis.call('ZADD',KEYS[3],score,id)
+        redis.call('HDEL',KEYS[5],id,'@' .. id)
+        redis.call('LREM',KEYS[6],1,ARGV[1])
+        if ARGV[2] ~= '' then
+            redis.call('HINCRBY',KEYS[7],'failed',-1)
+            redis.call('EXPIRE',KEYS[7],ARGV[3])
+        end
+        return 1
         LUA;
 
     private const string MAINTAIN_SCRIPT = self::LEASE . <<<'LUA'
@@ -606,20 +619,17 @@ final class RedisDriver implements QueueDriver, LeaseHeartbeat
             if ($deadLetter === null || $deadLetter->id->value !== $jobId) {
                 continue;
             }
-            // Back in line first: a crash in between leaves a duplicate, never a lost job
-            try {
-                $this->pushAll($queueName, [$deadLetter->withFailureCleared()]);
-            } catch (PushFailedException $failure) {
-                throw OperationFailedException::onQueue(operation: 'retryFailed', queueName: $queueName, previous: $failure->getPrevious() ?? $failure);
-            }
-
             return $this->script(operation: 'retryFailed', queueName: $queueName, keys: [
+                ...$this->jobKeys($queueName),
                 $this->key($queueName, 'failed'),
                 $this->batchKey($queueName, $deadLetter->batchId ?? ''),
             ], arguments: [
                 $payload,
                 $deadLetter->batchId === null ? '' : '1',
                 (string) $this->batchTtlSeconds,
+                $jobId,
+                (string) ($deadLetter->priority->value * self::PRIORITY_WEIGHT),
+                $this->serializer->serialize($deadLetter->withFailureCleared()->withLeaseReceipt(null)),
             ]) === 1;
         }
 

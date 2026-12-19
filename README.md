@@ -181,6 +181,14 @@ when one third of the lease has elapsed. A blocked thread cannot renew.
 For diagnosis, iterate `reconcile()` over jobs, ready, delayed and reserved
 until each cursor returns to zero. It reports orphans without changing data.
 
+Use the optional Inbox contract for transactional consumers. Run
+`php tools/quality/bench-queue-inbox.php` with pdo_sqlite for a working
+example of a rollback and a redelivery. PostgreSQL uses the same composite
+unique key and INSERT ON CONFLICT DO NOTHING. Bind the business repository
+to that same transaction. A duplicate is safe to acknowledge only after
+the original transaction committed. Do not expire keys before the last
+possible replay. Redis DLQ replay uses LPOS (Redis 6.0.6 or later).
+
 ## Middleware
 
 Middleware wraps the handler; the first one added is the outermost.
@@ -470,7 +478,7 @@ This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and ASVS
 
 ## Compatibility
 
-The 77 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 2 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
+The 79 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 2 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
 
 ## Development
 

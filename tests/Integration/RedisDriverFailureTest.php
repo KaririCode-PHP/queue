@@ -350,6 +350,29 @@ final class RedisDriverFailureTest extends TestCase
         }
     }
 
+    #[Test]
+    public function replayChecksDestinationBeforeRemovingTheDeadLetter(): void
+    {
+        $driver = $this->driver();
+        $driver->push('q', self::envelope());
+        $envelope = $driver->pop('q');
+        self::assertNotNull($envelope);
+        $driver->fail('q', $envelope, 'boom');
+        $this->redis->set($this->prefix . '{q}:ready', 'bad');
+        try {
+            $driver->retryFailed('q', $envelope->id->value);
+            self::fail('invalid destination');
+        } catch (ScriptFailedException $error) {
+            self::assertStringContainsString('WRONGTYPE', $error->redisError);
+        }
+        self::assertCount(1, $driver->failed('q'));
+        $this->redis->del($this->prefix . '{q}:ready');
+        self::assertTrue($driver->retryFailed('q', $envelope->id->value));
+        self::assertFalse($driver->retryFailed('q', $envelope->id->value));
+        self::assertSame(1, $driver->size('q'));
+        self::assertSame([], $driver->failed('q'));
+    }
+
     private function driver(): RedisDriver
     {
         return new RedisDriver($this->redis, options: new RedisDriverOptions(prefix: $this->prefix));

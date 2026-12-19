@@ -123,3 +123,29 @@ foreach ([QueueWorker::class, FiberQueueWorker::class] as $class) {
         return ['softMiB' => 6, 'processed' => $worker->processedCount, 'pending' => $q->status()->pending] + peaks();
     });
 }
+
+probe('replayRace', function (string $p) {
+    $db = broker();
+    $q = redisQueue($db, $p);
+    $batch = $q->dispatchBatch([new Probe(0)]);
+    $item = $q->driver->pop('default');
+    check($item !== null, 'empty batch');
+    $q->driver->fail('default', $item, 'retry me');
+    $db->close();
+    $children = [];
+    for ($i = 0; $i < 4; ++$i) {
+        $children[] = spawnTest(function () use ($p, $item) {
+            $db = broker();
+            $db->incr($p . 'barrier');
+            while ((int) $db->get($p . 'barrier') < 4) {
+                usleep(1000);
+            }
+            return ['won' => (int) redisQueue($db, $p)->driver->retryFailed('default', $item->id->value)];
+        });
+    }
+    $wins = array_sum(array_column(array_map('joinTest', $children), 'won'));
+    $q = redisQueue(broker(), $p);
+    $s = $q->status();
+    check($wins === 1 && $s->pending === 1 && $s->failed === 0 && $q->batch($batch->id)?->pending === 1, 'DLQ race');
+    return ['wins' => $wins, 'ready' => $s->pending, 'dlq' => $s->failed];
+});

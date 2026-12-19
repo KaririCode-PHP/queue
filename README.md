@@ -197,6 +197,61 @@ worker rejects other storage in this mode. Each job starts with empty
 service slots. Authenticate the tenant independently. This does not isolate
 mutable singletons, transactions or globals outside that storage.
 
+## Transactional Outbox and Inbox
+
+A payment and its event commit together in the ORM. A separate relay
+publishes the event. If that relay dies after Redis accepts a job, the
+next poll can enqueue another copy. The consumer deduplicates by event
+identity across both transport IDs.
+
+```php
+// illustrative — the application supplies a dedicated relay connection,
+// a RedisDriver, a consuming JobQueue and a transactional Inbox.
+use KaririCode\ORM\Core\Outbox\OutboxRelay;
+use KaririCode\Queue\Integration\OutboxConsumer;
+use KaririCode\Queue\Integration\OutboxJob;
+use KaririCode\Queue\Integration\OutboxPublisher;
+use KaririCode\Queue\ValueObject\DispatchOptions;
+
+$publisher = new OutboxPublisher($redisDriver, [
+    'payment.recorded' => new DispatchOptions(queue: 'ledger'),
+]);
+$outcome = (new OutboxRelay($relayConnection))->poll($publisher->publish(...));
+
+// In the worker, $postEntry and $inbox share a database transaction.
+$consumer = new OutboxConsumer($inbox, 'ledger', [
+    'payment.recorded' => $postEntry, // Closure(OutboxJob): void
+]);
+$queue->registerHandler(OutboxJob::class, $consumer);
+```
+
+Use a trusted producer. This adapter expects top-level nonblank strings
+`eventId`, `eventType`, `tenantId` and `correlationId` in the event JSON.
+The two identity fields must match the database row. The adapter maps the
+other two to `tenant_id` and `correlation_id`. Configure both sides with a
+serializer allowing `OutboxJob::class` and protect payload integrity
+(ADR-010). Configure a finite Redis read timeout. The relay holds a row
+lock during publication. Monitor the ORM's retry and dead states separately
+from the queue's DLQ. The published state means Redis accepted the push.
+Durability after a broker failure depends on the Redis deployment.
+
+The Inbox key combines tenant, stable consumer name, event type and event ID.
+Two separate events for one business operation need an additional business
+constraint. For external APIs use a provider idempotency key. See
+[ADR-022](docs/adr/ADR-022-orm-outbox.md) and the
+[executable crash test](tools/quality/bench-queue-outbox.php).
+
+To run the lab on Linux, use a disposable PostgreSQL database with permission
+to create a schema, a private Redis on loopback, and PHP with pcntl, posix,
+redis and pdo_pgsql. Set the standard libpq PG variables. Point
+ORM_SRC at a checkout of KaririCode-PHP/orm at f16740b695f9f859b2fbbbf5f2c1038e643299b5.
+
+```bash
+composer install --no-dev --no-plugins --no-scripts
+QUEUE_OUTBOX_LAB=1 QUEUE_BENCH_PORT=6379 ORM_SRC=../orm/src \
+  php -d memory_limit=64M -d opcache.enable_cli=0 tools/quality/bench-queue-outbox.php
+```
+
 ## Middleware
 
 Middleware wraps the handler; the first one added is the outermost.
@@ -487,7 +542,7 @@ This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and ASVS
 
 ## Compatibility
 
-The 81 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 2 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
+The 84 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 2 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
 
 ## Development
 

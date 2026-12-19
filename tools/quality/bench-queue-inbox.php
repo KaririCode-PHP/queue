@@ -36,6 +36,10 @@ final readonly class SqlInbox implements Inbox
     }
 }
 
+if (realpath($_SERVER['SCRIPT_FILENAME']) !== __FILE__) {
+    return;
+}
+
 $db = new PDO('sqlite::memory:', options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $db->exec('CREATE TABLE inbox(tenant_id TEXT NOT NULL, consumer TEXT NOT NULL,
     operation TEXT NOT NULL, business_id TEXT NOT NULL,

@@ -5,7 +5,7 @@
 **Status:** Normative
 **Implements:** ARFA 1.3 P1 (Immutable State), P2 (Reactive Flow), P3
 (Adaptive Context), P4 (Protocol Agnosticism), P5 (Observability); ADR-001
-to ADR-020
+to ADR-022
 
 This specification replaces the 2026-09-30 draft. The key words MUST, MUST
 NOT, SHOULD and MAY are used as in RFC 2119.
@@ -67,6 +67,7 @@ durations use `hrtime()`. Each Redis reservation uses 16 bytes from `Random\Rand
 | `Exception` | `QuCode` | The codes of block 4000–4099, prefix QU (§14) |
 | `Exception` | `QueueException` and five interfaces that keep the 5.x names of the failures | §14 |
 | `Exception` | seventeen final exceptions, one per code | §14 |
+| `Integration` | `OutboxPublisher`, `OutboxJob`, `OutboxConsumer` | ORM relay to Redis and transactional inbox (§11) |
 | `Integration` | `EventLoopWorker` | Polling on event-loop timers (§9.4) |
 | `Integration` | `CancellationBridge` | Stops a `Stoppable` when a token is cancelled (§11) |
 | `Integration` | `PromiseDispatcher` | Dispatch that returns a promise (§11) |
@@ -437,6 +438,20 @@ keeps one context per fiber.
 | `RedisDriver` | ext-redis | §7.3 |
 
 Using a class without its package fails with PHP's class-not-found error.
+
+### 11.1 ORM relay (ADR-022)
+
+The optional publisher MUST reject unknown event types, malformed events and
+inconsistent row identities before writing. Nonblank eventId, eventType,
+tenantId and correlationId are required. Only configured routes determine
+the destination. The publisher MUST propagate dispatch failures to the relay.
+The ORM controls source retries and publication state.
+
+Each publication has its own transport ID. The consumer MUST match both
+context headers and the configured event type before invoking Inbox::once.
+The receipt key is (tenantId, consumer, eventType, eventId). Failed business
+transactions MUST roll back the receipt and propagate the error to the queue.
+A previously committed receipt is a successful no-op.
 
 ## 12. Observability
 

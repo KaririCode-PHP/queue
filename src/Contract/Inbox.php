@@ -13,7 +13,7 @@ use KaririCode\Queue\ValueObject\InboxKey;
  * calls need their own idempotency key and reconciliation.
  * Thread-safety: one transaction owner per connection, uniqueness in storage.
  * Side effects: commit the receipt and effect together or roll back both.
- * References: Idempotent Receiver, Enterprise Integration Patterns.
+ * References: ADR-022, Idempotent Receiver, Enterprise Integration Patterns.
  * Example:
  *
  *     $applied = $inbox->once($key, $updateBalance);

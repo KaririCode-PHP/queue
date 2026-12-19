@@ -15,7 +15,7 @@ use KaririCode\Queue\Exception\InvalidConfigurationException;
  * tenant authorization before dispatch. Headers alone do not grant access.
  * Thread-safety: no Fiber inherits another Fiber's or the producer's slots.
  * Side effects: restores and clears only the calling execution's context.
- * References: ADR-016 (Context Propagation Through the Envelope).
+ * References: ADR-022, ADR-016 (Context Propagation Through the Envelope).
  *
  * Example:
  *

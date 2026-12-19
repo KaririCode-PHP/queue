@@ -88,4 +88,11 @@ final class InvalidConfigurationException extends ConfigurationException impleme
 
         return $failure;
     }
+
+    public static function invalidContext(): self
+    {
+        $failure = new self('Multi-tenant jobs require one matching FiberContext and correctly typed values.');
+        $failure->setting = 'context';
+        return $failure;
+    }
 }

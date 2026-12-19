@@ -8,9 +8,12 @@ use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
 use KaririCode\Contract\Context\ContextStorage;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobQueue;
+use KaririCode\Queue\Core\Worker\FiberContext;
 use KaririCode\Queue\Core\Worker\FiberQueueWorker;
 use KaririCode\Queue\Core\Worker\JobFibers;
+use KaririCode\Queue\Exception\InvalidConfigurationException;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
+use KaririCode\Queue\Tests\Fixture\InMemoryContextStorage;
 use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
@@ -23,9 +26,95 @@ use PHPUnit\Framework\TestCase;
 
 #[CoversClass(FiberQueueWorker::class)]
 #[CoversClass(JobFibers::class)]
+#[CoversClass(FiberContext::class)]
 final class FiberQueueWorkerTest extends TestCase
 {
     use ReadsMetrics;
+
+    #[Test]
+    public function strictModeRejectsSharedOrMismatchedStorageBeforeConsumption(): void
+    {
+        $context = new FiberContext();
+        $strict = new QueueConfiguration(multiTenant: true);
+        foreach ([null, new InMemoryContextStorage(), new FiberContext()] as $storage) {
+            $queue = new JobQueue(new FaultyDriver(), $strict, new QueueTelemetry(propagator: $context, context: $storage));
+            try {
+                new FiberQueueWorker($queue, new QueueConfiguration());
+                self::fail('storage accepted');
+            } catch (InvalidConfigurationException $failure) {
+                self::assertSame('context', $failure->setting);
+            }
+        }
+        $this->expectException(InvalidConfigurationException::class);
+        new FiberQueueWorker(new JobQueue(new FaultyDriver()), $strict);
+    }
+
+    #[Test]
+    public function missingTenantCannotReachTheHandlerAndRootStateIsPreserved(): void
+    {
+        $context = new FiberContext();
+        $queue = new JobQueue(new FaultyDriver(), telemetry: new QueueTelemetry(propagator: $context, context: $context));
+        $worker = new FiberQueueWorker($queue, new QueueConfiguration(multiTenant: true));
+        $queue->dispatch(new SampleJob());
+        $root = ['tenant_id' => 'shop', 'correlation_id' => 'one'];
+        $context->restore($root);
+        $queue->dispatch(new SampleJob());
+        $handler = new ScriptedHandler();
+        $queue->registerHandler(SampleJob::class, $handler);
+        $worker->run(2);
+        self::assertSame(1, $handler->calls);
+        self::assertSame(1, $worker->failedCount);
+        self::assertSame($root, $context->capture());
+        self::assertSame(1, $queue->status()->failed);
+    }
+
+    #[Test]
+    public function typedValuesSurviveInterleavingOnlyInsideTheirOwnFiber(): void
+    {
+        $context = new FiberContext();
+        $token = new SampleJob();
+        $context->store(SampleJob::class, $token);
+        $fiber = new \Fiber(static function () use ($context): void {
+            self::assertNull($context->find(SampleJob::class));
+            $context->store(SampleJob::class, new SampleJob());
+            $context->clear();
+            self::assertNull($context->find(SampleJob::class));
+        });
+        $fiber->start();
+        self::assertSame($token, $context->find(SampleJob::class));
+    }
+
+    #[Test]
+    public function synchronousCompletionCannotBypassTheGuardBeforeAnotherPop(): void
+    {
+        $held = [];
+        [$driver, $queue] = $this->queue(5, static function () use (&$held): void {
+            $held[] = str_repeat('a', 3 * 1024 * 1024);
+        });
+        $limit = intdiv(memory_get_usage(true), 1024 * 1024) + 2;
+        $worker = new FiberQueueWorker($queue, new QueueConfiguration(workerConcurrency: 4, workerMemoryLimitMb: $limit));
+        $worker->run(5);
+        self::assertSame(1, $worker->processedCount);
+        self::assertSame(4, $driver->size('default'));
+    }
+
+    #[Test]
+    public function synchronousJobsCannotStarveAWaitingFiber(): void
+    {
+        $fibers = new JobFibers();
+        $entered = 0;
+        $seen = null;
+        [, $queue] = $this->queue(8, static function () use ($fibers, &$entered, &$seen): void {
+            if (++$entered === 1) {
+                $fibers->cooperate();
+                $seen = $entered;
+            }
+        });
+        $worker = new FiberQueueWorker($queue, new QueueConfiguration(workerConcurrency: 3), jobFibers: $fibers);
+        $worker->run(8);
+        self::assertSame(3, $seen);
+        self::assertSame(8, $worker->processedCount);
+    }
 
     #[Test]
     public function eachJobRunsInsideAFiber(): void

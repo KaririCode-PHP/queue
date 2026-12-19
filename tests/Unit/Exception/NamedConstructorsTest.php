@@ -61,6 +61,7 @@ final class NamedConstructorsTest extends TestCase
     /** @return iterable<string, array{\Closure(): QueueException, QuCode, class-string, string, array<string, mixed>}> */
     public static function constructors(): iterable
     {
+        yield 'InvalidConfigurationException::invalidContext' => [static fn(): QueueException => InvalidConfigurationException::invalidContext(), QuCode::InvalidConfiguration, Configuration::class, '[QU_4001] Multi-tenant jobs require one matching FiberContext and correctly typed values.', ['setting' => 'context']];
         yield 'InvalidConfigurationException::blank' => [static fn(): QueueException => InvalidConfigurationException::blank(setting: 'workerConcurrency'), QuCode::InvalidConfiguration, Configuration::class, '[QU_4001] The setting "workerConcurrency" must not be empty.', ['setting' => 'workerConcurrency']];
         yield 'InvalidConfigurationException::negative' => [static fn(): QueueException => InvalidConfigurationException::negative(setting: 'workerConcurrency'), QuCode::InvalidConfiguration, Configuration::class, '[QU_4001] The setting "workerConcurrency" must be zero or more.', ['setting' => 'workerConcurrency']];
         yield 'InvalidConfigurationException::notPositive' => [static fn(): QueueException => InvalidConfigurationException::notPositive(setting: 'workerConcurrency'), QuCode::InvalidConfiguration, Configuration::class, '[QU_4001] The setting "workerConcurrency" must be more than zero.', ['setting' => 'workerConcurrency']];

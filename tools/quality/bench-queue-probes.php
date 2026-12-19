@@ -120,6 +120,7 @@ foreach ([QueueWorker::class, FiberQueueWorker::class] as $class) {
         });
         $worker = new $class($q, $cfg);
         $worker->run(80);
+        check($worker->processedCount > 0 && $worker->processedCount < 80 && $q->status()->pending + $worker->processedCount === 80, 'admission failed');
         return ['softMiB' => 6, 'processed' => $worker->processedCount, 'pending' => $q->status()->pending] + peaks();
     });
 }

@@ -189,6 +189,14 @@ to that same transaction. A duplicate is safe to acknowledge only after
 the original transaction committed. Do not expire keys before the last
 possible replay. Redis DLQ replay uses LPOS (Redis 6.0.6 or later).
 
+For strict tenant separation, pass `multiTenant: true` in QueueConfiguration.
+Create a single `KaririCode\Queue\Core\Worker\FiberContext` and pass it
+as both `propagator` and `context` in the queue's QueueTelemetry. Set both
+`tenant_id` and `correlation_id` with `restore()` before dispatch. A Fiber
+worker rejects other storage in this mode. Each job starts with empty
+service slots. Authenticate the tenant independently. This does not isolate
+mutable singletons, transactions or globals outside that storage.
+
 ## Middleware
 
 Middleware wraps the handler; the first one added is the outermost.
@@ -478,7 +486,7 @@ This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and ASVS
 
 ## Compatibility
 
-The 79 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 2 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
+The 80 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 2 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
 
 ## Development
 

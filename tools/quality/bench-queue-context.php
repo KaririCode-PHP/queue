@@ -6,7 +6,7 @@ use KaririCode\Contract\Context\ContextStorage;
 use KaririCode\Queue\Contract\ContextPropagator;
 use KaririCode\Queue\Core\{JobQueue, JobEnvelope};
 use KaririCode\Queue\Core\Driver\MemoryDriver;
-use KaririCode\Queue\Core\Worker\{FiberQueueWorker, JobFibers};
+use KaririCode\Queue\Core\Worker\{FiberQueueWorker, JobFibers, FiberContext};
 use KaririCode\Queue\ValueObject\{QueueConfiguration, QueueTelemetry};
 
 require_once __DIR__ . '/bench-queue-common.php';
@@ -67,8 +67,8 @@ function identityOf(int $i): array
 
 function contextTrial(bool $local): array
 {
-    $store = new ProbeStorage($local);
-    $cfg = new QueueConfiguration(workerConcurrency: 200);
+    $store = $local ? new FiberContext() : new ProbeStorage(false);
+    $cfg = new QueueConfiguration(workerConcurrency: 200, multiTenant: $local);
     $q = new JobQueue(new MemoryDriver(), $cfg, new QueueTelemetry(propagator: $store, context: $store));
     $fibers = new JobFibers();
     $worker = new FiberQueueWorker($q, $cfg, jobFibers: $fibers);
@@ -79,8 +79,13 @@ function contextTrial(bool $local): array
     $store->clear();
     $counts = $mismatch = $cross = $missing = $wrongTenant = [];
     $high = $checks = 0;
+    $live = $witness = [];
     handler($q, function (int $i, JobEnvelope $e) use ($worker, $store, $fibers, &$mismatch, &$cross,
-        &$missing, &$wrongTenant, &$counts, &$high, &$checks) {
+        &$missing, &$wrongTenant, &$counts, &$high, &$checks, &$live, &$witness) {
+        $live[] = Fiber::getCurrent();
+        $marker = new IdentityProbe(identityOf($i));
+        $store->store(IdentityProbe::class, $marker);
+        $witness[] = WeakReference::create($marker);
         $high = max($high, $worker->activeFiberCount);
         $expected = identityOf($i);
         check($e->context === $expected, 'wrong capture');
@@ -89,6 +94,9 @@ function contextTrial(bool $local): array
                 $fibers->cooperate(); // calls Fiber::suspend with the worker's token
             }
             ++$checks;
+            if ($store instanceof FiberContext) {
+                check($store->find(IdentityProbe::class) === $marker, "wrong typed context");
+            }
             $current = $store->capture();
             if ($current !== $expected) {
                 $mismatch[$i] = true;
@@ -107,7 +115,9 @@ function contextTrial(bool $local): array
     $start = hrtime(true);
     $worker->run(200);
     $elapsed = ms($start);
-    check($high === 200 && $checks === 800 && $worker->failedCount === 0 && $store->clears === 201
+    $clears = count(array_filter($witness, static fn($ref) => $ref->get() === null));
+    check(count($live) === 200, 'hold fibers until explicit cleanup is verified');
+    check($high === 200 && $checks === 800 && $worker->failedCount === 0 && $clears === 200
         && $worker->processedCount === 200 && $store->capture() === [], 'isolation coverage');
     // Assert outside processEnvelope: the worker converts handler exceptions into failed jobs.
     if ($local) {
@@ -118,7 +128,7 @@ function contextTrial(bool $local): array
     }
     return ledger($counts, 200) + peaks() + ['timeMs' => $elapsed, 'concurrent' => $high,
         'checks' => $checks, 'mismatchJobs' => count($mismatch), 'foreignJobs' => count($cross),
-        'otherTenant' => count($wrongTenant), 'emptyJobs' => count($missing), 'clears' => $store->clears - 1];
+        'otherTenant' => count($wrongTenant), 'emptyJobs' => count($missing), 'clears' => $clears];
 }
 
 function rawSuspendProbe(): array

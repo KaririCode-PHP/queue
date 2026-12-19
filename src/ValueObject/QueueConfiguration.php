@@ -49,6 +49,7 @@ final readonly class QueueConfiguration
         public float $workerBackoffMultiplier = 1.5,
         public int $workerConcurrency = 4,
         public float $workerDrainTimeoutSeconds = 30.0,
+        public bool $multiTenant = false,
     ) {
         match (true) {
             $name === '' => throw InvalidConfigurationException::blank('name'),

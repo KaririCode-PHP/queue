@@ -40,6 +40,7 @@ clock, durations from `hrtime()`, randomness from `Random\Randomizer`.
 | `ValueObject` | `InboxKey` | Tenant, consumer, operation and business identity |
 | `Contract` | `LeaseHeartbeat` | Cooperative ownership checks (§7.3) |
 | `Contract` | `ContextPropagator` | `capture()` and `restore()` of context headers (§10) |
+| `Core\Worker` | `FiberContext` | Per-Fiber headers and typed values in strict mode |
 | `Core` | `JobQueue` | Dispatch, processing, retries, dead letters (§4, §5) |
 | `Core` | `JobEnvelope` | A job with its identity, schedule and history (§3.2) |
 | `Core` | `JobIdentifier` | An RFC 9562 UUIDv7 (§3.3) |
@@ -400,6 +401,13 @@ ext-pcntl and without a handler, `register()` does nothing. `wasSignaled()`
 dispatches pending signals first.
 
 ## 10. Context propagation (ADR-016)
+
+With multiTenant enabled on the queue or Fiber worker, construction MUST
+reject missing, shared or mismatched storage and propagation. Use the same
+FiberContext instance for both. Missing tenant_id or correlation_id prevents
+execution and sends that job to the dead letter queue. The worker MUST
+check the PHP heap before every reservation and admit at most the number
+of slots free at the beginning of that cycle.
 
 With a `ContextPropagator` in `QueueTelemetry`, `dispatch()` and
 `dispatchBatch()` store `capture()`'s headers in the envelope, and

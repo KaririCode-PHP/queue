@@ -15,9 +15,12 @@ use KaririCode\Queue\Contract\JobHandler;
 use KaririCode\Queue\Contract\JobMiddleware;
 use KaririCode\Queue\Contract\QueueDriver;
 use KaririCode\Queue\Contract\WorkerEventHandler;
+use KaririCode\Queue\Core\Worker\FiberContext;
 use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Exception\DriverFailureException;
 use KaririCode\Queue\Exception\HandlerNotFoundException;
+use KaririCode\Queue\Exception\InvalidConfigurationException;
+use KaririCode\Queue\Exception\PermanentFailureException;
 use KaririCode\Queue\Exception\PushFailedException;
 use KaririCode\Queue\Exception\UnprocessableJobException;
 use KaririCode\Queue\ValueObject\DispatchOptions;
@@ -128,6 +131,19 @@ final class JobQueue
         $this->context = $telemetry?->context;
         $this->backoff = $backoff ?? new ExponentialBackoff();
         $this->defaultQueue = $this->config->name;
+    }
+
+    /** @internal Check the storage actually used by this queue, even if the worker overrides its config. */
+    public function verifyFiberContext(bool $multiTenant, ?QueueTelemetry $worker): void
+    {
+        if (!$multiTenant && !$this->config->multiTenant) {
+            return;
+        }
+        if (!$this->context instanceof FiberContext || $this->propagator !== $this->context
+            || ($worker->context ?? $this->context) !== $this->context
+            || ($worker->propagator ?? $this->propagator) !== $this->propagator) {
+            throw InvalidConfigurationException::invalidContext();
+        }
     }
 
     // ── Configuration ────────────────────────────────────────────────────
@@ -275,8 +291,6 @@ final class JobQueue
      */
     public function processEnvelope(string $queueName, JobEnvelope $envelope): JobResult
     {
-        $this->propagator?->restore($envelope->context);
-
         $processing = $envelope
             ->withStatus(JobStatus::Processing)
             ->withAttemptIncremented();
@@ -284,6 +298,11 @@ final class JobQueue
         $start = (int) hrtime(true);
 
         try {
+            try {
+                $this->propagator?->restore($envelope->context);
+            } catch (InvalidConfigurationException $invalid) {
+                throw PermanentFailureException::ofJob($envelope->id->value, $invalid);
+            }
             $this->executeMiddlewareChain($processing);
         } catch (\Throwable $throwable) {
             return $this->handleFailure(queueName: $queueName, envelope: $processing, throwable: $throwable, durationMs: self::elapsedMs($start));

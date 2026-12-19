@@ -8,6 +8,7 @@ use KaririCode\Queue\Contract\QueueDriver;
 use KaririCode\Queue\Core\Driver\PostgresDriver;
 use KaririCode\Queue\Core\Driver\PostgresDriverOptions;
 use KaririCode\Queue\Core\Driver\PostgresSession;
+use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Enum\DriverCapability;
 use KaririCode\Queue\Exception\InvalidConfigurationException;
@@ -15,6 +16,7 @@ use KaririCode\Queue\Exception\OperationFailedException;
 use KaririCode\Queue\Exception\PopFailedException;
 use KaririCode\Queue\Integration\OutboxPublisher;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
+use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\Tests\Unit\Core\Driver\QueueInspectorContractTestCase;
 use KaririCode\Queue\ValueObject\DispatchOptions;
 use Pdo\Pgsql;
@@ -265,6 +267,12 @@ final class PostgresDriverTest extends QueueInspectorContractTestCase
     #[Test]
     public function settingsMustFitPositivePostgresAndNotifyArguments(): void
     {
+        $defaults = new PostgresDriverOptions();
+        self::assertSame([300, false, 250], [$defaults->leaseSeconds, $defaults->heartbeat, $defaults->recheckMs]);
+        foreach ([1, 2_147_483_647] as $boundary) {
+            $options = new PostgresDriverOptions(leaseSeconds: $boundary, recheckMs: $boundary);
+            self::assertSame([$boundary, $boundary], [$options->leaseSeconds, $options->recheckMs]);
+        }
         foreach ([[0, 1], [1, 0], [2_147_483_648, 5], [300, 2_147_483_648]] as [$lease, $wait]) {
             try {
                 new PostgresDriverOptions(leaseSeconds: $lease, recheckMs: $wait);
@@ -287,5 +295,238 @@ final class PostgresDriverTest extends QueueInspectorContractTestCase
         $driver->heartbeat('ledger', $job);
         $driver->acknowledge('ledger', $job);
         self::assertSame(0, $driver->status('ledger')->total);
+    }
+
+    #[Test]
+    public function leasesAndRetryBudgetHaveExactBoundaries(): void
+    {
+        $driver = new PostgresDriver($this->db);
+        $queue = new JobQueue($driver);
+        $queue->dispatch(new SampleJob(), new DispatchOptions(maxRetries: 1));
+        $first = $driver->pop('default');
+        self::assertNotNull($first);
+        self::assertMatchesRegularExpression('/^[a-f0-9]{32}$/D', (string) $first->leaseReceipt);
+        $this->expire();
+        $last = $driver->pop('default');
+        self::assertNotNull($last);
+        self::assertSame(1, $last->attempts);
+        self::assertSame(0, $driver->status('default')->failed);
+        $this->expire();
+        self::assertNull($driver->pop('default'));
+        self::assertSame(2, $driver->failed('default')[0]->attempts);
+        self::assertSame(1, $driver->status('default')->total);
+    }
+
+    #[Test]
+    public function heartbeatExtendsOnlyWhenDueAndRearmsAfterRenewal(): void
+    {
+        $driver = new PostgresDriver($this->db, options: new PostgresDriverOptions(leaseSeconds: 1, heartbeat: true));
+        (new JobQueue($driver))->dispatch(new SampleJob());
+        $job = $driver->pop('default');
+        self::assertNotNull($job);
+        $reserved = $this->deadline();
+        $driver->heartbeat('default', $job);
+        self::assertSame($reserved, $this->deadline());
+        usleep(400_000);
+        $driver->heartbeat('default', $job);
+        $renewed = $this->deadline();
+        self::assertGreaterThan($reserved, $renewed);
+        $driver->heartbeat('default', $job);
+        self::assertSame($renewed, $this->deadline());
+    }
+
+    private function deadline(): string
+    {
+        $statement = $this->db->query('SELECT available_at FROM kc_queue_jobs');
+        self::assertNotFalse($statement);
+        $value = $statement->fetchColumn();
+        self::assertIsString($value);
+        return $value;
+    }
+
+    #[Test]
+    public function aDeferredCommitFailureDoesNotFinishTheBatch(): void
+    {
+        $driver = new PostgresDriver($this->db);
+        $queue = new JobQueue($driver);
+        $handler = new ScriptedHandler();
+        $queue->registerHandler(SampleJob::class, $handler);
+        $batch = $queue->dispatchBatch([new SampleJob()]);
+        $this->db->exec('CREATE TABLE hold_ack (q text, id text, FOREIGN KEY(q,id)
+            REFERENCES kc_queue_jobs(queue_name,job_id) DEFERRABLE INITIALLY DEFERRED)');
+        $this->db->exec('INSERT INTO hold_ack SELECT queue_name,job_id FROM kc_queue_jobs');
+        $result = $queue->processNext();
+        self::assertNotNull($result);
+        self::assertTrue($result->handlerSucceeded);
+        self::assertFalse($result->success);
+        self::assertSame('ack_uncertain', $result->ackStatus);
+        self::assertInstanceOf(OperationFailedException::class, $result->exception);
+        self::assertSame('23503', $result->exception->getPrevious()?->getCode());
+        self::assertFalse($this->db->inTransaction());
+        self::assertSame(1, $queue->status()->processing);
+        self::assertSame(1, $queue->batch($batch->id)?->pending);
+        $this->db->exec('DROP TABLE hold_ack');
+        $this->expire();
+        self::assertSame('ack_confirmed', $queue->processNext()?->ackStatus);
+        self::assertSame(2, $handler->calls);
+        self::assertSame(1, $queue->batch($batch->id)->completed);
+        self::assertSame(0, $queue->status()->total);
+    }
+
+    #[Test]
+    public function waitSubscribesBeforeTheFirstClaimAndRechecksWithoutANotification(): void
+    {
+        $session = new PostgresSession($this->db, 10);
+        $calls = 0;
+        $result = $session->wait('orders', 1, function () use (&$calls): ?array {
+            $statement = $this->db->query('SELECT pg_listening_channels()');
+            self::assertNotFalse($statement);
+            self::assertCount(1, $statement->fetchAll());
+            return ++$calls === 1 ? null : ['found'];
+        });
+        self::assertSame(['found'], $result);
+        self::assertSame(2, $calls);
+        $statement = $this->db->query('SELECT pg_listening_channels()');
+        self::assertNotFalse($statement);
+        self::assertSame([], $statement->fetchAll());
+    }
+
+    #[Test]
+    public function allPathsMakingWorkAvailableWakeTheWaitingSession(): void
+    {
+        $listener = $this->connect();
+        $queueName = $this->schema;
+        $channel = 'kcq_' . substr(hash('sha256', $queueName), 0, 48);
+        $listener->exec('LISTEN ' . $channel);
+        $driver = new PostgresDriver($this->db);
+        $queue = new JobQueue($driver);
+        $driver->pushBatch($queueName, []);
+        self::assertFalse($listener->getNotify(\PDO::FETCH_ASSOC, 10));
+        $queue->dispatch(new SampleJob(), new DispatchOptions(queue: $queueName));
+        $this->expectWake($listener, $channel);
+        $first = $driver->pop($queueName);
+        self::assertNotNull($first);
+        $driver->release($queueName, $first);
+        $this->expectWake($listener, $channel);
+        $second = $driver->pop($queueName);
+        self::assertNotNull($second);
+        $driver->push($queueName, $second->withAttemptIncremented());
+        $this->expectWake($listener, $channel);
+        $retry = $driver->pop($queueName);
+        self::assertNotNull($retry);
+        self::assertSame(1, $retry->attempts);
+        self::assertNotSame($second->leaseReceipt, $retry->leaseReceipt);
+        $driver->fail($queueName, $retry, 'terminal');
+        self::assertFalse($listener->getNotify(\PDO::FETCH_ASSOC, 10));
+        self::assertTrue($driver->retryFailed($queueName, $retry->id->value));
+        $this->expectWake($listener, $channel);
+        $other = $queue->dispatch(new SampleJob());
+        self::assertTrue($driver->move($other->id->value, 'default', $queueName));
+        $this->expectWake($listener, $channel);
+        self::assertSame(2, $driver->size($queueName));
+    }
+
+    private function expectWake(Pgsql $listener, string $channel): void
+    {
+        $notice = $listener->getNotify(\PDO::FETCH_ASSOC, 500);
+        self::assertIsArray($notice);
+        self::assertSame($channel, $notice['message']);
+        self::assertSame('', $notice['payload'] ?? '');
+    }
+
+    #[Test]
+    public function replayAndRemovalRollBackIfBatchHistoryIsMissing(): void
+    {
+        $driver = new PostgresDriver($this->db);
+        $batch = (new JobQueue($driver))->dispatchBatch([new SampleJob(), new SampleJob()]);
+        $first = $driver->pop('default');
+        self::assertNotNull($first);
+        $driver->fail('default', $first, 'failed');
+        $waiting = $batch->envelopes[1]->id->value;
+        $this->db->exec('DELETE FROM kc_queue_batches');
+        foreach ([
+            fn() => $driver->retryFailed('default', $first->id->value),
+            fn() => $driver->remove('default', $waiting),
+        ] as $op) {
+            try {
+                $op();
+                self::fail('missing batch history');
+            } catch (OperationFailedException $e) {
+                self::assertSame('batch', $e->operation);
+            }
+            self::assertFalse($this->db->inTransaction());
+            self::assertSame($first->id->value, $driver->failed('default')[0]->id->value);
+            self::assertSame([$waiting], array_map(static fn(JobEnvelope $job): string => $job->id->value, $driver->peek('default')));
+        }
+    }
+
+    #[Test]
+    public function aValidReceiptDoesNotAuthorizeChangingTheBatch(): void
+    {
+        $driver = new PostgresDriver($this->db);
+        $batch = (new JobQueue($driver))->dispatchBatch([new SampleJob()]);
+        $job = $driver->pop('default');
+        self::assertNotNull($job);
+        $other = new JobEnvelope(job: $job->job, id: $job->id, createdAt: $job->createdAt, batchId: 'other', leaseReceipt: $job->leaseReceipt);
+        try {
+            $driver->acknowledge('default', $other);
+            self::fail('wrong batch');
+        } catch (OperationFailedException $error) {
+            self::assertSame('STALE_LEASE', $error->reason);
+        }
+        self::assertSame(1, $driver->status('default')->processing);
+        $driver->acknowledge('default', $job);
+        $driver->acknowledge('default', $job);
+        $driver->fail('default', $job, 'late');
+        self::assertSame(1, $driver->batch('default', $batch->id)?->completed);
+        self::assertSame(0, $driver->status('default')->total);
+        $this->expectException(OperationFailedException::class);
+        $driver->release('default', $job);
+    }
+
+    #[Test]
+    public function aSubstitutedPayloadIsQuarantinedBeforeDelivery(): void
+    {
+        $driver = new PostgresDriver($this->db);
+        $queue = new JobQueue($driver);
+        $original = $queue->dispatch(new SampleJob('original'));
+        $next = $queue->dispatch(new SampleJob('other'));
+        $this->db->prepare('UPDATE kc_queue_jobs SET payload=(SELECT payload FROM kc_queue_jobs WHERE job_id=?) WHERE job_id=?')
+            ->execute([$next->id->value, $original->id->value]);
+        try {
+            $driver->pop('default');
+            self::fail('wrong job delivered');
+        } catch (PopFailedException $e) {
+            self::assertSame('default', $e->queueName);
+        }
+        self::assertSame(1, $queue->status()->failed);
+        self::assertSame($next->id->value, $driver->pop('default')?->id->value);
+    }
+
+    #[Test]
+    public function dedicatedSessionUsesNativeParametersAndExceptions(): void
+    {
+        $this->db->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_SILENT);
+        $this->db->setAttribute(\PDO::ATTR_EMULATE_PREPARES, true);
+        $this->db->setAttribute(\PDO::ATTR_STRINGIFY_FETCHES, false);
+        $session = new PostgresSession($this->db, 10);
+        self::assertSame(\PDO::ERRMODE_EXCEPTION, $this->db->getAttribute(\PDO::ATTR_ERRMODE));
+        self::assertFalse((bool) $this->db->getAttribute(\PDO::ATTR_EMULATE_PREPARES));
+        self::assertSame([['n' => '42', 'absent' => null]], $session->rows('SELECT 42 AS n, NULL AS absent', []));
+        $seen = [];
+        $session->run('q', function () use (&$seen): void {
+            $seen[] = $this->db->inTransaction();
+        });
+        self::assertSame([false], $seen);
+    }
+
+    #[Test]
+    public function malformedBatchMetadataCannotReachAHandler(): void
+    {
+        $driver = new PostgresDriver($this->db);
+        (new JobQueue($driver))->dispatchBatch([new SampleJob()]);
+        $this->db->exec('UPDATE kc_queue_jobs SET batch_id=NULL');
+        $this->expectException(PopFailedException::class);
+        $driver->pop('default');
     }
 }

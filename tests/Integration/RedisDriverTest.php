@@ -15,6 +15,7 @@ use KaririCode\Queue\Exception\MalformedPayloadException;
 use KaririCode\Queue\Exception\ScriptFailedException;
 use KaririCode\Queue\Exception\TransactionFailedException;
 use KaririCode\Queue\Tests\Fixture\ManualClock;
+use KaririCode\Queue\Tests\Fixture\RequiresProgress;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\RequiresFunction;
@@ -28,6 +29,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(RedisDriverOptions::class)]
 final class RedisDriverTest extends TestCase
 {
+    use RequiresProgress;
+
     private \Redis $redis;
     private string $prefix;
 

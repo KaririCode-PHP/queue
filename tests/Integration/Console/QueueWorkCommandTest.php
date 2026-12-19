@@ -12,6 +12,7 @@ use KaririCode\Queue\Core\Driver\MemoryDriver;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Core\Worker\QueueWorker;
 use KaririCode\Queue\Integration\Console\QueueWorkCommand;
+use KaririCode\Queue\Tests\Fixture\RequiresProgress;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -21,6 +22,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(QueueWorkCommand::class)]
 final class QueueWorkCommandTest extends TestCase
 {
+    use RequiresProgress;
+
     #[Test]
     public function runsTheJobsOfTheQueueUpToMaxJobs(): void
     {

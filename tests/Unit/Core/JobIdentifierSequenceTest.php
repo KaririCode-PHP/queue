@@ -27,7 +27,8 @@ final class JobIdentifierSequenceTest extends TestCase
         $sorted = $ids;
         sort($sorted, SORT_STRING);
 
-        self::assertSame($ids, $sorted);
+        // A PHPUnit diff of 70,000 moved rows can outlive the workload itself.
+        self::assertTrue($ids === $sorted, 'all 70,000 identifiers must already be ordered');
         self::assertCount(70_000, array_unique($ids));
         self::assertSame(\sprintf('%012x', 1_759_320_000_123), str_replace('-', '', substr($ids[0], 0, 13)));
     }

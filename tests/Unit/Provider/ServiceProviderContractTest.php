@@ -17,6 +17,7 @@ use KaririCode\Queue\Core\Worker\WorkerPool;
 use KaririCode\Queue\Provider\QueueServiceProvider;
 use KaririCode\Queue\Tests\Fixture\ArrayContainer;
 use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
+use KaririCode\Queue\Tests\Fixture\RequiresProgress;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\ValueObject\DispatchOptions;
@@ -29,6 +30,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(QueueServiceProvider::class)]
 final class ServiceProviderContractTest extends TestCase
 {
+    use RequiresProgress;
+
     use ReadsMetrics;
 
     #[Test]

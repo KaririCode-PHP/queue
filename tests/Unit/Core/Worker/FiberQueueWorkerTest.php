@@ -15,6 +15,7 @@ use KaririCode\Queue\Exception\InvalidConfigurationException;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
 use KaririCode\Queue\Tests\Fixture\InMemoryContextStorage;
 use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
+use KaririCode\Queue\Tests\Fixture\RequiresProgress;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\ValueObject\DispatchOptions;
@@ -29,7 +30,77 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(FiberContext::class)]
 final class FiberQueueWorkerTest extends TestCase
 {
+    use RequiresProgress;
+
     use ReadsMetrics;
+
+    #[Test]
+    public function aFailedRestoreClearsPriorHeadersAndTypedSlots(): void
+    {
+        $context = new FiberContext();
+        foreach (['tenant_id', 'correlation_id'] as $field) {
+            $headers = ['tenant_id' => 'A', 'correlation_id' => 'trace'];
+            $context->restore($headers);
+            $context->store(SampleJob::class, new SampleJob());
+            $headers[$field] = " \t ";
+            try {
+                $context->restore($headers);
+                self::fail('blank context');
+            } catch (InvalidConfigurationException $error) {
+                self::assertSame($field, $error->setting);
+            }
+            self::assertSame([], $context->capture());
+            self::assertNull($context->find(SampleJob::class));
+        }
+        $a = new SampleJob();
+        $b = new \stdClass();
+        $context->store(SampleJob::class, $a);
+        $context->store(\stdClass::class, $b);
+        self::assertSame($a, $context->find(SampleJob::class));
+        self::assertSame($b, $context->find(\stdClass::class));
+        $this->expectException(InvalidConfigurationException::class);
+        $context->store(SampleJob::class, $b);
+    }
+
+    #[Test]
+    public function strictQueueAndWorkerRejectDifferentPropagators(): void
+    {
+        $strict = new QueueConfiguration(multiTenant: true);
+        $context = new FiberContext();
+        $queue = new JobQueue(new FaultyDriver(), $strict, new QueueTelemetry(propagator: $context, context: $context));
+        $this->expectException(InvalidConfigurationException::class);
+        new FiberQueueWorker($queue, $strict, new QueueTelemetry(propagator: new FiberContext(), context: $context));
+    }
+
+    #[Test]
+    public function anAlreadyFullHeapDoesNotAdmitTheFirstJob(): void
+    {
+        [$driver, $queue] = $this->queue(1);
+        $limit = intdiv(memory_get_usage(true), 1_048_576);
+        $worker = new FiberQueueWorker($queue, new QueueConfiguration(workerMemoryLimitMb: $limit));
+        $worker->run(1);
+        self::assertSame(0, $worker->processedCount);
+        self::assertSame(1, $driver->size('default'));
+    }
+
+    #[Test]
+    public function suspendedJobsStillOccupyCapacityOnTheNextTurn(): void
+    {
+        $fibers = new JobFibers();
+        $entered = 0;
+        $observed = [];
+        [, $queue] = $this->queue(5, static function () use ($fibers, &$entered, &$observed): void {
+            if (++$entered <= 2) {
+                $fibers->cooperate();
+                $fibers->cooperate();
+                $observed[] = $entered;
+            }
+        });
+        $worker = new FiberQueueWorker($queue, new QueueConfiguration(workerConcurrency: 2), jobFibers: $fibers);
+        $worker->run(5);
+        self::assertSame([2, 2], $observed);
+        self::assertSame(5, $worker->processedCount);
+    }
 
     #[Test]
     public function strictModeRejectsSharedOrMismatchedStorageBeforeConsumption(): void

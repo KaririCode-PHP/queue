@@ -73,9 +73,23 @@ final class JobQueueTest extends TestCase
         self::assertTrue($result?->success);
         self::assertSame(1, $handler->calls);
         self::assertSame('ack_confirmed', $result->ackStatus);
+        self::assertSame(1, self::counter($this->metrics, 'queue.job.ack_confirmed'));
         self::assertTrue($result->handlerSucceeded);
         self::assertCount(1, $this->driver->acknowledged);
         self::assertSame(1, self::counter($this->metrics, 'queue.job.completed'));
+    }
+
+    #[Test]
+    public function aHandlerFailureNeverClaimsToHaveAcknowledgedTheJob(): void
+    {
+        $this->handler(failures: 1);
+        $this->manager->dispatch(new SampleJob(), new DispatchOptions(maxRetries: 0));
+        $result = $this->manager->processNext();
+        self::assertNotNull($result);
+        self::assertFalse($result->handlerSucceeded);
+        self::assertFalse($result->success);
+        self::assertSame('not_attempted', $result->ackStatus);
+        self::assertSame([], $this->driver->acknowledged);
     }
 
     #[Test]

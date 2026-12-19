@@ -84,7 +84,7 @@ final class RedisDriverTest extends TestCase
         self::assertNull($driver->pop('q'));
         self::assertSame(1, $driver->size('q'));
 
-        usleep(1_060_000);
+        $this->makeDue('q', 'delayed');
         self::assertSame('later', self::payload($driver->pop('q')));
     }
 
@@ -99,7 +99,7 @@ final class RedisDriverTest extends TestCase
         $none = $driver->pop('q');
         self::assertNull($none, 'a reserved job must not be handed out twice');
 
-        usleep(1_060_000);
+        $this->makeDue('q', 'reserved');
         $again = $driver->pop('q');
 
         self::assertSame($first->id->value, $again?->id->value);
@@ -115,7 +115,7 @@ final class RedisDriverTest extends TestCase
         self::assertNotNull($job);
 
         $driver->acknowledge('q', $job);
-        usleep(1_060_000);
+        self::assertFalse($this->score('reserved', $job->id->value));
 
         self::assertNull($driver->pop('q'));
         self::assertSame([], $this->redis->keys($this->prefix . '*'));
@@ -140,7 +140,7 @@ final class RedisDriverTest extends TestCase
             self::assertSame('STALE_LEASE', $failure->redisError);
         }
         $driver->acknowledge('q', $retry);
-        usleep(1_060_000);
+        self::assertFalse($this->score('reserved', $job->id->value));
         self::assertNull($driver->pop('q'), 'the first reservation must not resurface');
     }
 
@@ -151,7 +151,7 @@ final class RedisDriverTest extends TestCase
         $driver->push('q', $this->envelope('poison-pill', maxRetries: 0));
         self::assertNotNull($driver->pop('q'));
 
-        usleep(1_060_000);
+        $this->makeDue('q', 'reserved');
 
         self::assertNull($driver->pop('q'));
         $failed = $driver->failed('q');
@@ -235,7 +235,7 @@ final class RedisDriverTest extends TestCase
             $driver->push('q', $this->envelope("job-{$i}", delay: $i % 2));
         }
 
-        usleep(1_060_000); // half of the jobs go through delayed promotion
+        $this->makeDue('q', 'delayed'); // half of the jobs go through delayed promotion
         $children = [];
 
         for ($worker = 0; $worker < 4; ++$worker) {
@@ -307,13 +307,13 @@ final class RedisDriverTest extends TestCase
         $driver->push('q', $envelope);
         $first = $driver->pop('q');
         self::assertNotNull($first);
-        usleep(1_060_000);
+        $this->makeDue('q', 'reserved');
 
         $second = $driver->pop('q');
         self::assertNotNull($second);
         self::assertSame([1, 'flaky'], [$second->attempts, self::payload($second)], 'the crashed delivery spent the one retry allowed');
 
-        usleep(1_060_000);
+        $this->makeDue('q', 'reserved');
         self::assertNull($driver->pop('q'));
         self::assertCount(1, $driver->failed('q'));
         self::assertFalse($this->score('reserved', $envelope->id->value));
@@ -329,7 +329,7 @@ final class RedisDriverTest extends TestCase
         self::assertTrue($driver->move($envelope->id->value, 'q', 'other'));
 
         self::assertSame('moved', self::payload($driver->pop('other')));
-        usleep(1_060_000); // the worker died: the lease expires
+        $this->makeDue('other', 'reserved'); // the worker died: the lease expires
 
         self::assertSame('moved', self::payload($driver->pop('other')), 'requeued with the score it was moved with');
     }
@@ -353,6 +353,22 @@ final class RedisDriverTest extends TestCase
         self::assertSame(1, $worker->processedCount);
         self::assertSame(0, $worker->failedCount);
         self::assertSame(0, $queue->status()->total);
+    }
+
+    /**
+     * Advance only the test keys to a due score. Real Redis TIME still decides
+     * when to reclaim them. The heartbeat and SIGKILL suites cover wall time.
+     */
+    private function makeDue(string $queue, string $set): void
+    {
+        $key = $this->prefix . '{' . $queue . '}:' . $set;
+        $ids = $this->redis->zRange($key, 0, -1);
+        self::assertIsArray($ids);
+        self::assertNotEmpty($ids);
+        foreach ($ids as $id) {
+            self::assertIsString($id);
+            $this->redis->zAdd($key, 0, $id);
+        }
     }
 
     private function serverMs(): int

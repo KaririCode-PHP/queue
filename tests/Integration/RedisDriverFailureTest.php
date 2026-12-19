@@ -57,7 +57,7 @@ final class RedisDriverFailureTest extends TestCase
     protected function tearDown(): void
     {
         if (isset($this->redis) && $this->redis->isConnected()) {
-            $this->redis->failHSet = false;
+            $this->redis->failEnqueue = false;
             $this->redis->queueBadCommand = false;
             $this->redis->abortExec = false;
             $this->redis->failEval = false;
@@ -73,7 +73,7 @@ final class RedisDriverFailureTest extends TestCase
     public function aFailureInsideTheTransactionDiscardsItAndKeepsTheConnectionUsable(): void
     {
         $driver = $this->driver();
-        $this->redis->failHSet = true;
+        $this->redis->failEnqueue = true;
 
         try {
             $driver->push('q', self::envelope());
@@ -84,7 +84,7 @@ final class RedisDriverFailureTest extends TestCase
         }
 
         self::assertSame(1, $this->redis->discards);
-        $this->redis->failHSet = false;
+        $this->redis->failEnqueue = false;
         $driver->push('q', self::envelope());
         self::assertSame(1, $driver->size('q'), 'out of MULTI: the next commands run at once');
     }
@@ -309,6 +309,45 @@ final class RedisDriverFailureTest extends TestCase
 
         self::assertSame([DriverCapability::Priority, DriverCapability::DelayedDispatch, DriverCapability::AtomicBatch, DriverCapability::DeadLetterQueue, DriverCapability::Acknowledgment], $supported);
         self::assertSame('redis', $driver->name);
+    }
+
+    #[Test]
+    public function wrongTypeRejectsTheWholeBatchBeforeWritingAnyRecord(): void
+    {
+        $driver = $this->driver();
+        $this->redis->set($this->prefix . '{q}:ready', 'bad');
+        try {
+            $driver->pushBatch('q', [self::envelope(), self::envelope()]);
+            self::fail('wrong key type');
+        } catch (TransactionFailedException $e) {
+            self::assertStringContainsString('WRONGTYPE', $e->redisError);
+            self::assertSame(0, $e->failedReply);
+        }
+        self::assertSame(0, $this->redis->hLen($this->prefix . '{q}:jobs'));
+    }
+
+    #[Test]
+    public function reconciliationReportsBothDirectionsWithoutRepairing(): void
+    {
+        $driver = $this->driver();
+        $driver->push('q', self::envelope());
+        $this->redis->hSet($this->prefix . '{q}:jobs', 'orphan', 'not indexed');
+        $this->redis->zAdd($this->prefix . '{q}:ready', 1, 'dangling');
+        self::assertSame(['orphan'], $driver->reconcile('q')['ids']);
+        self::assertSame(['dangling'], $driver->reconcile('q', 'ready')['ids']);
+        self::assertSame(2, $driver->size('q'));
+    }
+
+    #[Test]
+    public function aFalseExecReplyAfterAValidZeroIsReported(): void
+    {
+        $this->redis->partialExec = true;
+        try {
+            $this->driver()->size('q');
+            self::fail('failed command inside EXEC');
+        } catch (TransactionFailedException $failure) {
+            self::assertSame(1, $failure->failedReply);
+        }
     }
 
     private function driver(): RedisDriver

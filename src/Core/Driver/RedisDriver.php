@@ -114,6 +114,56 @@ final class RedisDriver implements QueueDriver
     private const int PRIORITY_WEIGHT = 10_000_000_000_000;
     private const int MAINTENANCE_BATCH = 100;
 
+    // Validate every key and counter before the first write. EXEC does not roll back.
+    private const string PUSH_SCRIPT = <<<'LUA'
+        local types = {'hash','zset','zset','zset','hash'}
+        for i,key in ipairs(KEYS) do
+            local t = redis.call('TYPE', key).ok
+            if t ~= 'none' and t ~= (types[i] or 'hash') then
+                return 'WRONGTYPE key #' .. i
+            end
+            if i > 5 then
+                local n = redis.call('HGET',key,'total') or '0'
+                if not string.match(n, '^%d+$') or tostring(tonumber(n)) ~= n or #n > 13 then
+                    return 'INVALID_BATCH_TOTAL'
+                end
+            end
+        end
+        for i = 2,#ARGV,5 do
+            local id, score, payload, due, batch = unpack(ARGV,i,i+4)
+            redis.call('HSET',KEYS[1],id,score .. '|' .. payload)
+            redis.call('HDEL',KEYS[5],id)
+            redis.call('ZREM',KEYS[2],id)
+            if due == '' then
+                redis.call('ZREM',KEYS[4],id)
+                redis.call('ZADD',KEYS[3],score,id)
+            else
+                redis.call('ZREM',KEYS[3],id)
+                redis.call('ZADD',KEYS[4],due,id)
+            end
+            if batch ~= '' then
+                local key = KEYS[tonumber(batch)]
+                redis.call('HINCRBY',key,'total',1)
+                redis.call('EXPIRE',key,ARGV[1])
+            end
+        end
+        return 1
+        LUA;
+
+    private const string RECONCILE_SCRIPT = <<<'LUA'
+        local idx = tonumber(ARGV[1])
+        local page = redis.call(idx == 1 and 'HSCAN' or 'ZSCAN',KEYS[idx],ARGV[2],'COUNT',100)
+        local out = {page[1]}
+        for i = 1,#page[2],2 do
+            local id = page[2][i]
+            if idx == 1 then
+                if not redis.call('ZSCORE',KEYS[2],id) and not redis.call('ZSCORE',KEYS[3],id)
+                    and not redis.call('ZSCORE',KEYS[4],id) then table.insert(out,id) end
+            elseif redis.call('HEXISTS',KEYS[1],id) == 0 then table.insert(out,id) end
+        end
+        return out
+        LUA;
+
     /**
      * KEYS: jobs, ready, delayed, reserved, deliveries
      * ARGV: nowMs, leaseExpiresAtMs, batchSize
@@ -486,7 +536,11 @@ final class RedisDriver implements QueueDriver
                 continue;
             }
             // Back in line first: a crash in between leaves a duplicate, never a lost job
-            $this->pushAll($queueName, [$deadLetter->withFailureCleared()]);
+            try {
+                $this->pushAll($queueName, [$deadLetter->withFailureCleared()]);
+            } catch (PushFailedException $failure) {
+                throw OperationFailedException::onQueue(operation: 'retryFailed', queueName: $queueName, previous: $failure->getPrevious() ?? $failure);
+            }
 
             return $this->script(operation: 'retryFailed', queueName: $queueName, keys: [
                 $this->key($queueName, 'failed'),
@@ -549,43 +603,72 @@ final class RedisDriver implements QueueDriver
      */
     private function pushAll(string $queueName, array $envelopes, bool $countBatches = false): void
     {
-        // Encoded before MULTI: a job that does not encode leaves the connection as it was
-        $payloads = array_map($this->serializer->serialize(...), $envelopes);
-
-        $this->transaction(operation: 'push', queueName: $queueName, commands: function (\Redis $redis) use ($queueName, $envelopes, $payloads, $countBatches): void {
-            foreach ($envelopes as $index => $envelope) {
-                $this->enqueue(redis: $redis, queueName: $queueName, envelope: $envelope, payload: $payloads[$index]);
+        $keys = $this->jobKeys($queueName);
+        $arguments = [(string) $this->batchTtlSeconds];
+        $indices = [];
+        foreach ($envelopes as $envelope) {
+            $index = '';
+            if ($countBatches && $envelope->batchId !== null) {
+                $key = $this->batchKey($queueName, $envelope->batchId);
+                if (!isset($indices[$key])) {
+                    $keys[] = $key;
+                    $indices[$key] = (string) \count($keys);
+                }
+                $index = $indices[$key];
             }
+            array_push($arguments, ...$this->entry($envelope, $index));
+        }
 
-            if ($countBatches) {
-                $this->countBatches(redis: $redis, queueName: $queueName, envelopes: $envelopes);
-            }
+        $this->transaction(operation: 'push', queueName: $queueName, commands: static function (\Redis $redis) use ($keys, $arguments): void {
+            $redis->eval(self::PUSH_SCRIPT, [...$keys, ...$arguments], \count($keys));
         });
     }
 
-    /**
-     * Queue commands for one envelope inside an open MULTI.
-     *
-     * A push also releases any reservation of the same ID, so a retry
-     * scheduled by JobQueue is never redelivered twice.
-     */
-    private function enqueue(\Redis $redis, string $queueName, JobEnvelope $envelope, string $payload): void
+    /** @return list<string> */
+    private function entry(JobEnvelope $envelope, string $index): array
     {
-        $jobId = $envelope->id->value;
         $now = $this->nowMs();
-        $readyScore = $now - $envelope->priority->value * self::PRIORITY_WEIGHT;
+        return [
+            $envelope->id->value,
+            (string) ($now - $envelope->priority->value * self::PRIORITY_WEIGHT),
+            $this->serializer->serialize($envelope),
+            $envelope->isDelayed() ? (string) ($now + $envelope->delaySeconds * 1000) : '',
+            $index,
+        ];
+    }
 
-        $redis->hSet($this->key($queueName, 'jobs'), $jobId, $readyScore . '|' . $payload);
-        $redis->hDel($this->key($queueName, 'deliveries'), $jobId);
-        $redis->zRem($this->key($queueName, 'reserved'), $jobId);
-
-        if ($envelope->isDelayed()) {
-            $redis->zRem($this->key($queueName, 'ready'), $jobId);
-            $redis->zAdd($this->key($queueName, 'delayed'), $now + $envelope->delaySeconds * 1000, $jobId);
-        } else {
-            $redis->zRem($this->key($queueName, 'delayed'), $jobId);
-            $redis->zAdd($this->key($queueName, 'ready'), $readyScore, $jobId);
+    /**
+     * Report a page of orphan IDs without making a repair decision. Scan each
+     * source from cursor '0' until the returned cursor is '0'. Like SCAN, a
+     * multi-page pass may repeat IDs when writers are active.
+     *
+     * @param 'jobs'|'reserved'|'ready'|'delayed' $source
+     * @return array{cursor: string, ids: list<string>}
+     */
+    public function reconcile(string $queueName, string $source = 'jobs', string $cursor = '0'): array
+    {
+        $index = array_search(needle: $source, haystack: ['jobs', 'reserved', 'ready', 'delayed'], strict: true);
+        if ($index === false || !ctype_digit($cursor)) {
+            throw InvalidConfigurationException::notPositive('scan source or cursor');
         }
+
+        try {
+            $values = self::strings($this->redis->eval(self::RECONCILE_SCRIPT, [...$this->jobKeys($queueName), (string) ($index + 1), $cursor], 5));
+        } catch (\RedisException $error) {
+            throw OperationFailedException::onQueue(operation: 'reconcile', queueName: $queueName, previous: $error);
+        }
+        if ($values === []) {
+            throw ScriptFailedException::errorReply(operation: 'reconcile', queueName: $queueName, redisError: $this->consumeError());
+        }
+
+        return ['cursor' => array_shift($values), 'ids' => $values];
+    }
+
+    private function consumeError(): string
+    {
+        $error = $this->redis->getLastError() ?? 'EXEC returned no replies';
+        $this->redis->clearLastError();
+        return $error;
     }
 
     /**
@@ -629,14 +712,21 @@ final class RedisDriver implements QueueDriver
      */
     private function replies(mixed $replies, string $operation, string $queueName): array
     {
-        if (\is_array($replies)) {
-            return $replies;
+        if (!\is_array($replies) || $replies === []) {
+            throw TransactionFailedException::aborted(operation: $operation, queueName: $queueName, redisError: $this->consumeError());
         }
-
-        $error = $this->redis->getLastError() ?? 'EXEC returned no replies';
-        $this->redis->clearLastError(); // the next failure must not report this one's reason
-
-        throw TransactionFailedException::aborted(operation: $operation, queueName: $queueName, redisError: $error);
+        foreach ($replies as $offset => $reply) {
+            if (!\is_int($reply) || ($operation === 'push' && $reply !== 1)) {
+                $error = $this->consumeError();
+                throw TransactionFailedException::partial(
+                    operation: $operation,
+                    queueName: $queueName,
+                    redisError: \is_string($reply) ? $reply : $error,
+                    offset: (int) $offset,
+                );
+            }
+        }
+        return $replies;
     }
 
     /**
@@ -863,26 +953,6 @@ final class RedisDriver implements QueueDriver
     private static function scriptReply(mixed $reply): ?int
     {
         return $reply === false ? null : (\is_int($reply) ? $reply : 0);
-    }
-
-    /**
-     * @param list<JobEnvelope> $envelopes
-     */
-    private function countBatches(\Redis $redis, string $queueName, array $envelopes): void
-    {
-        // Keys of numeric batch IDs become integers in a PHP array: cast them back below
-        /** @var array<array-key, int> $sizes */
-        $sizes = [];
-        foreach ($envelopes as $envelope) {
-            if ($envelope->batchId !== null) {
-                $sizes[$envelope->batchId] = ($sizes[$envelope->batchId] ?? 0) + 1;
-            }
-        }
-        foreach ($sizes as $batchId => $size) {
-            $key = $this->batchKey($queueName, (string) $batchId);
-            $redis->hIncrBy($key, 'total', $size);
-            $redis->expire($key, $this->batchTtlSeconds);
-        }
     }
 
     private static function assertPage(int $limit, int $offset): void

@@ -65,4 +65,17 @@ final class TransactionFailedException extends RuntimeException implements Drive
 
         return $failure;
     }
+
+    /** Zero-based failing EXEC reply. Earlier writes may have committed. */
+    public private(set) ?int $failedReply = null;
+
+    public static function partial(string $operation, string $queueName, string $redisError, int $offset): self
+    {
+        $failure = new self('Redis reported an unsuccessful command in the transaction. Reconcile the queue before retrying.');
+        $failure->operation = $operation;
+        $failure->queueName = $queueName;
+        $failure->redisError = $redisError;
+        $failure->failedReply = $offset;
+        return $failure;
+    }
 }

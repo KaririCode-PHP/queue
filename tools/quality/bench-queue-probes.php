@@ -87,12 +87,15 @@ probe('ackFailure', function (string $p) {
     $q->dispatch(new Probe(0));
     $runs = 0;
     handler($q, function () use (&$runs) { ++$runs; });
-    $reported = $q->processNext()?->success;
+    $result = $q->processNext();
+    $reported = $result?->success;
+    $ack = $result?->ackStatus;
+    check($reported === false && $result->handlerSucceeded && $ack === 'ack_uncertain', 'silent ACK failure');
     $reserved = $q->status()->processing;
     usleep(1050000);
     $second = $q->processNext()?->success;
     check(!$db->inject, 'injection not reached');
-    return compact('reported', 'reserved', 'second', 'runs');
+    return compact('reported', 'ack', 'reserved', 'second', 'runs');
 });
 
 probe('leaseExhaustion', function (string $p) {

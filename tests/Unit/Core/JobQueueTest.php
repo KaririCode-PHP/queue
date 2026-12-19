@@ -72,6 +72,8 @@ final class JobQueueTest extends TestCase
 
         self::assertTrue($result?->success);
         self::assertSame(1, $handler->calls);
+        self::assertSame('ack_confirmed', $result->ackStatus);
+        self::assertTrue($result->handlerSucceeded);
         self::assertCount(1, $this->driver->acknowledged);
         self::assertSame(1, self::counter($this->metrics, 'queue.job.completed'));
     }
@@ -140,7 +142,12 @@ final class JobQueueTest extends TestCase
 
         $result = $this->manager->processNext();
 
-        self::assertTrue($result?->success);
+        self::assertFalse($result?->success);
+        self::assertTrue($result->handlerSucceeded);
+        self::assertSame('ack_uncertain', $result->ackStatus);
+        self::assertSame(1, self::counter($this->metrics, 'queue.job.ack_uncertain'));
+        self::assertSame(1, self::counter($this->metrics, 'queue.job.handler_succeeded'));
+        self::assertSame(0, self::counter($this->metrics, 'queue.job.completed'));
         self::assertSame(1, $handler->calls);
         self::assertSame(0, $this->driver->size('default'));
         self::assertSame(1, self::counter($this->metrics, 'queue.driver.ack_error'));

@@ -334,6 +334,27 @@ final class RedisDriverTest extends TestCase
         self::assertSame('moved', self::payload($driver->pop('other')), 'requeued with the score it was moved with');
     }
 
+    #[Test]
+    public function cooperativeHeartbeatsKeepLongJobsReservedPastTheirFirstDeadline(): void
+    {
+        $driver = new RedisDriver($this->redis, options: new RedisDriverOptions(prefix: $this->prefix, leaseSeconds: 1, heartbeat: true));
+        $queue = new \KaririCode\Queue\Core\JobQueue($driver);
+        $worker = new \KaririCode\Queue\Core\Worker\FiberQueueWorker($queue);
+        $observer = $this->driver(1);
+        $queue->registerHandler(SampleJob::class, new \KaririCode\Queue\Tests\Fixture\ScriptedHandler(onHandle: static function () use ($worker, $observer): void {
+            for ($step = 0; $step < 3; ++$step) {
+                usleep(380_000);
+                $worker->jobFibers->cooperate();
+                self::assertNull($observer->pop('default'));
+            }
+        }));
+        $queue->dispatch(new SampleJob());
+        $worker->run(1);
+        self::assertSame(1, $worker->processedCount);
+        self::assertSame(0, $worker->failedCount);
+        self::assertSame(0, $queue->status()->total);
+    }
+
     private function serverMs(): int
     {
         $time = $this->redis->time();

@@ -291,8 +291,16 @@ final class JobQueue
 
         $durationMs = self::elapsedMs($start);
 
-        $this->acknowledge($queueName, $processing);
+        $this->metrics?->increment('queue.job.handler_succeeded');
         $this->metrics?->recordLatency('queue.job.duration', $durationMs);
+        try {
+            $this->driver->acknowledge($queueName, $processing);
+        } catch (\Throwable $error) {
+            $this->metrics?->increment('queue.driver.ack_error');
+            $this->metrics?->increment('queue.job.ack_uncertain');
+            return JobResult::uncertain($durationMs, $error);
+        }
+        $this->metrics?->increment('queue.job.ack_confirmed');
         $this->metrics?->increment('queue.job.completed');
         $this->emit(static fn(WorkerEventHandler $events) => $events->onJobProcessed($processing, $durationMs));
 
@@ -410,15 +418,6 @@ final class JobQueue
             $this->metrics?->increment('queue.job.dead_letter');
         } catch (\Throwable) {
             $this->metrics?->increment('queue.driver.dead_letter_error');
-        }
-    }
-
-    private function acknowledge(string $queueName, JobEnvelope $envelope): void
-    {
-        try {
-            $this->driver->acknowledge($queueName, $envelope);
-        } catch (\Throwable) {
-            $this->metrics?->increment('queue.driver.ack_error');
         }
     }
 

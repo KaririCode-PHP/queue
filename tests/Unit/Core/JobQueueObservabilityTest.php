@@ -117,13 +117,15 @@ final class JobQueueObservabilityTest extends TestCase
         $driver->failDeadLetter = false;
 
         $driver->failAcknowledge = true;
-        $quiet = new JobQueue($driver, telemetry: new QueueTelemetry(events: new RecordingEvents(explode: true)));
+        $events = new RecordingEvents(explode: true);
+        $quiet = new JobQueue($driver, telemetry: new QueueTelemetry(events: $events));
         $quiet->registerHandler(SampleJob::class, new ScriptedHandler());
         $quiet->dispatch(new SampleJob('acknowledgement lost'));
-        $results[] = $quiet->processNext(); // a lost acknowledgement and a failing listener do not fail the job
+        $results[] = $quiet->processNext(); // the handler succeeded, but the ACK is uncertain
+        self::assertNotContains('processed', $events->calls);
         $quiet->clearContext(); // no context storage: nothing to clear
 
-        self::assertSame([false, false, false, false, true], array_map(static fn(?JobResult $result): ?bool => $result?->success, $results));
+        self::assertSame([false, false, false, false, false], array_map(static fn(?JobResult $result): ?bool => $result?->success, $results));
 
         self::assertCount(3, $driver->deadLettered, 'the failed retry push, the job out of retries and the permanent failure; the lost write is not');
     }

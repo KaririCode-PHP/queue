@@ -6,6 +6,7 @@ namespace KaririCode\Queue\Core\Driver;
 
 use KaririCode\AsyncPrimitives\Core\Clock\SystemClock;
 use KaririCode\Queue\Contract\JobSerializer;
+use KaririCode\Queue\Contract\LeaseHeartbeat;
 use KaririCode\Queue\Contract\QueueDriver;
 use KaririCode\Queue\Core\BatchProgress;
 use KaririCode\Queue\Core\JobEnvelope;
@@ -109,7 +110,7 @@ use Psr\Clock\ClockInterface;
  *
  * @api
  */
-final class RedisDriver implements QueueDriver
+final class RedisDriver implements QueueDriver, LeaseHeartbeat
 {
     private const int PRIORITY_WEIGHT = 10_000_000_000_000;
     private const int MAINTENANCE_BATCH = 100;
@@ -366,6 +367,9 @@ final class RedisDriver implements QueueDriver
 
     private readonly int $leaseSeconds;
 
+    /** @var \WeakMap<\KaririCode\Queue\Core\JobIdentifier, int>|null */
+    private ?\WeakMap $deadlines;
+
     private readonly int $batchTtlSeconds;
 
     public function __construct(
@@ -378,6 +382,9 @@ final class RedisDriver implements QueueDriver
         $this->serializer = $serializer ?? new JsonJobSerializer();
         $this->prefix = $options->prefix;
         $this->leaseSeconds = $options->leaseSeconds;
+        /** @var \WeakMap<\KaririCode\Queue\Core\JobIdentifier, int> $timers */
+        $timers = new \WeakMap();
+        $this->deadlines = $options->heartbeat ? $timers : null;
         $this->batchTtlSeconds = $options->batchTtlSeconds;
     }
 
@@ -416,6 +423,7 @@ final class RedisDriver implements QueueDriver
     #[\Override]
     public function pop(string $queueName, int $timeoutSeconds = 0): ?JobEnvelope
     {
+        $started = (int) hrtime(true);
         $reservation = $this->reserve($queueName);
 
         if ($reservation === null) {
@@ -432,6 +440,9 @@ final class RedisDriver implements QueueDriver
             throw PopFailedException::onQueue($queueName, $exception);
         }
 
+        if ($this->deadlines !== null) {
+            $this->deadlines[$envelope->id] = $started + $this->intervalNs();
+        }
         return $this->accountForCrashedDeliveries(queueName: $queueName, envelope: $envelope->withLeaseReceipt($receipt), deliveries: $deliveries);
     }
 
@@ -881,6 +892,25 @@ final class RedisDriver implements QueueDriver
     private function key(string $queueName, string $suffix): string
     {
         return $this->prefix . '{' . $queueName . '}:' . $suffix;
+    }
+
+    private function intervalNs(): int
+    {
+        return (int) ((float) $this->leaseSeconds * (1_000_000_000.0 / 3.0));
+    }
+
+    #[\Override]
+    public function heartbeat(string $queueName, JobEnvelope $envelope): void
+    {
+        $timers = $this->deadlines;
+        if ($timers === null) {
+            return;
+        }
+        $now = (int) hrtime(true);
+        if ($now >= ($timers[$envelope->id] ?? 0)) {
+            $this->renew($queueName, $envelope);
+            $timers[$envelope->id] = $now + $this->intervalNs();
+        }
     }
 
     /** Extend only a current, unexpired delivery. */

@@ -36,6 +36,7 @@ clock, durations from `hrtime()`, randomness from `Random\Randomizer`.
 | `Contract` | `ObservableWorker` | `Stoppable` plus `$workerId`, `$processedCount`, `$failedCount` |
 | `Contract` | `Worker` | `ObservableWorker` plus a blocking `run(int $maxJobs = 0)` (§9) |
 | `Contract` | `WorkerEventHandler` | Lifecycle callbacks (§12.2) |
+| `Contract` | `LeaseHeartbeat` | Cooperative ownership checks (§7.3) |
 | `Contract` | `ContextPropagator` | `capture()` and `restore()` of context headers (§10) |
 | `Core` | `JobQueue` | Dispatch, processing, retries, dead letters (§4, §5) |
 | `Core` | `JobEnvelope` | A job with its identity, schedule and history (§3.2) |
@@ -159,7 +160,7 @@ follows:
    registered for the job's class. No handler throws
    `UnprocessableJobException` 4020.
 4. On success the driver acknowledges the job and `processEnvelope()`
-   returns `JobResult::success()`.
+   returns `JobResult::success()` only after a confirmed ACK.
 5. On a throwable it returns `JobResult::failure()` and handles the failure
    (§5.2). `processEnvelope()` never throws.
 
@@ -184,7 +185,7 @@ No backend fault escapes `processNext()`:
 | Fault | Effect | Metric |
 |---|---|---|
 | `pop()` throws | `tryPop()` returns `null`: the worker backs off | `queue.driver.pop_error` |
-| `acknowledge()` throws | the job stays successful | `queue.driver.ack_error` |
+| `acknowledge()` throws | handlerSucceeded=true, success=false, ack_uncertain | `queue.driver.ack_error` |
 | the retry push throws | the job goes to the dead-letter queue | `queue.driver.push_error` |
 | the dead-letter write throws | counted | `queue.driver.dead_letter_error` |
 | a lifecycle listener throws | ignored | `queue.events.listener_error` |
@@ -271,7 +272,7 @@ nothing.
   reservation of the same id and resets its delivery count.
 - `push()`, `pushBatch()`, `flush()`, `size()`, `status()` and the
   quarantine run in one `MULTI`/`EXEC` each. Payloads are encoded before
-  `MULTI`; a command that fails inside it discards the transaction; an
+  `MULTI`; a local failure while queuing commands triggers DISCARD. An individual failure during EXEC or an
   `EXEC` without replies throws `DriverFailureException` 4017 with the
   reason Redis gave, which is then cleared.
 - `acknowledge()`, `fail()`, `remove()`, `move()` and `retryFailed()` are
@@ -283,8 +284,12 @@ nothing.
   `fail()`), 4011 (pop), 4012 (acknowledge) or 4014 (everything else), with
   the `RedisException` chained.
 - The `\Redis` connection MUST be connected and authenticated before the
-  first call. `leaseSeconds` MUST exceed the longest job. Delays and leases
-  use the client clock: worker hosts SHOULD be NTP-synchronised.
+  first call. Redis TIME governs delay and lease expiry. The client clock
+  supplies envelope timestamps. Each pop binds a fresh opaque receipt.
+  A stale ACK, fail, release, renewal or retry MUST NOT change state.
+  If heartbeat is enabled, the first cooperative resume at or after each
+  third of the lease extends it. Keep blocking sections shorter than the lease.
+  Drain all old consumers and producers before switching writers.
 
 ### 7.4 Inspection and batch progress (ADR-014)
 

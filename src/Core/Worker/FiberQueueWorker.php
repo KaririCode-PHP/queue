@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KaririCode\Queue\Core\Worker;
 
 use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
+use KaririCode\Queue\Contract\LeaseHeartbeat;
 use KaririCode\Queue\Contract\Worker;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Exception\PermanentFailureException;
@@ -208,6 +209,13 @@ final class FiberQueueWorker implements Worker
             });
 
             $this->jobFibers->adopt($fiber);
+            $driver = $this->queue->driver;
+            if ($driver instanceof LeaseHeartbeat) {
+                $queueName = $this->queueName;
+                $this->jobFibers->onResume($fiber, static function () use ($driver, $queueName, $envelope): void {
+                    $driver->heartbeat($queueName, $envelope);
+                });
+            }
             $id = spl_object_id($fiber);
             $this->fibers[$id] = $fiber;
             $this->jobIds[$id] = $envelope->id->value;

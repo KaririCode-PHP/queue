@@ -17,6 +17,7 @@ use KaririCode\Queue\Core\Middleware\RetryMiddleware;
 use KaririCode\Queue\Core\Middleware\TimeoutMiddleware;
 use KaririCode\Queue\Core\Worker\QueueWorker;
 use KaririCode\Queue\Core\Worker\WorkerPool;
+use KaririCode\Queue\Integration\Console\QueueWorkCommand;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 
@@ -37,7 +38,7 @@ use KaririCode\Queue\ValueObject\QueueTelemetry;
  * Side effects: register() adds bindings and resolves nothing; create()
  * builds a JobQueue with the timeout and retry middleware.
  *
- * References: ADR-004 (Middleware Pipeline over Stamp and Trait Patterns);
+ * References: ADR-021 (queue:work and the recipe); ADR-004 (Middleware Pipeline over Stamp and Trait Patterns);
  * ADR-011 (Complexity Budgets and Parameter Objects); ADR-012 (Exceptions,
  * the QU Code Block 4000–4099 and the Service Provider).
  *
@@ -58,8 +59,12 @@ use KaririCode\Queue\ValueObject\QueueTelemetry;
  */
 final class QueueServiceProvider implements ServiceProvider
 {
+    /**
+     * @param \Closure(): QueueDriver|null $driver the driver of the queue, resolved once; the container's QueueDriver, or MemoryDriver, when null
+     */
     public function __construct(
         private readonly QueueConfiguration $config = new QueueConfiguration(),
+        private readonly ?\Closure $driver = null,
     ) {}
 
     /**
@@ -74,6 +79,10 @@ final class QueueServiceProvider implements ServiceProvider
     public function register(BindableContainer $container): void
     {
         $container->instance(QueueConfiguration::class, $this->config);
+
+        if ($this->driver !== null) {
+            $container->bind(abstract: QueueDriver::class, concrete: $this->driver, singleton: true);
+        }
         $container->bind(
             abstract: JobQueue::class,
             concrete: static fn(BindableContainer $c): JobQueue => self::create(
@@ -93,6 +102,17 @@ final class QueueServiceProvider implements ServiceProvider
             ),
         );
         $container->bind(abstract: WorkerPool::class, concrete: static fn(): WorkerPool => new WorkerPool(), singleton: true);
+
+        if (interface_exists(\KaririCode\Console\Contract\Command::class)) {
+            $container->bind(
+                abstract: QueueWorkCommand::class,
+                concrete: static fn(BindableContainer $c): QueueWorkCommand => new QueueWorkCommand(
+                    static fn(): QueueWorker => self::find($c, QueueWorker::class) ?? new QueueWorker(self::create()),
+                    (self::find($c, QueueConfiguration::class) ?? new QueueConfiguration())->name,
+                ),
+                singleton: true,
+            );
+        }
 
         $container->bind(
             abstract: QueueInspector::class,

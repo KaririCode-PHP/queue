@@ -1,0 +1,48 @@
+# ADR-021 — queue:work for kariricode/console and a Recipe for kcli add
+
+**Status:** Accepted (6.1.0)
+**Date:** 2026-12-18
+
+## Context
+
+`QueueWorker` runs the jobs of a queue, but an application had to write
+the process that runs it, stops it and reports. A KaririCode application
+built by `kcli new` has a console and a container, and `kcli add` applies
+the recipe a package declares. The driver that crosses processes is
+`RedisDriver`; `MemoryDriver` keeps jobs in the process that dispatched
+them.
+
+## Decision
+
+- `QueueWorkCommand`, `queue:work`, runs the worker of the application's
+  queue until SIGINT or SIGTERM (with ext-pcntl), or until `--max-jobs`,
+  and prints how many jobs it processed and how many failed.
+- `QueueServiceProvider` takes an optional closure for the driver, bound
+  as `QueueDriver` and resolved once, and binds the command when
+  kariricode/console is installed. The console stays in `require-dev` and
+  `suggest`.
+- `extra.kariricode.recipe` writes `config/packages/queue.php`: the queue
+  `QUEUE_NAME` on `RedisDriver` at `REDIS_HOST` and `REDIS_PORT`, connected
+  on first use, and the command; the three variables go to `.env.example`.
+
+## Consequences
+
+- `kcli add queue` and `php bin/console queue:work` give the application a
+  worker with no process of its own to write.
+- The recipe needs ext-redis and a Redis server when the queue is first
+  used; an application without them keeps `MemoryDriver` by removing the
+  closure.
+- The handlers of the jobs stay the application's: it registers them on
+  `JobQueue` in a provider of its own.
+
+## Alternatives Considered
+
+- **A database driver as the default.** The package has none; a recipe
+  can only use the drivers that exist.
+- **kariricode/console in `require`.** The runtime keeps to the event-loop,
+  promise and PSR-14 integrations being optional (ADR-003).
+
+## References
+
+- Workers and Service provider, README; ADR-003, ADR-005.
+- kcli add and recipes: kariricode/cli ADR-017.

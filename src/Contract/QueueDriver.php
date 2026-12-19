@@ -40,7 +40,7 @@ use Psr\Clock\ClockInterface;
  * fail() count each job once, as completed or failed, in the same atomic step
  * as the write; flush() does not touch batch progress.
  *
- * References: ADR-002 (Retry Backoff Delegated to AsyncPrimitives'
+ * References: ADR-021 (queue:work and the recipe); ADR-002 (Retry Backoff Delegated to AsyncPrimitives'
  * BackoffStrategy); ADR-007 (Rate Limiting Delegated to
  * KaririCode\RateLimiter); ADR-013 (The Driver Owns the Clock), ADR-014
  * (Inspection and Batch Progress in the Driver).

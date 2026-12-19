@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "f50179c3251bef1921ddade5fd22a468",
+    "content-hash": "c0e815cce7e81c9bd03821ee5034fade",
     "packages": [
         {
             "name": "kariricode/async-primitives",
@@ -355,6 +355,80 @@
             "time": "2026-12-18T10:15:38+00:00"
         },
         {
+            "name": "kariricode/console",
+            "version": "v6.1.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/KaririCode-PHP/console.git",
+                "reference": "15ff30e93a49258c7d2427ae65c5c4b086ffff40"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/KaririCode-PHP/console/zipball/15ff30e93a49258c7d2427ae65c5c4b086ffff40",
+                "reference": "15ff30e93a49258c7d2427ae65c5c4b086ffff40",
+                "shasum": ""
+            },
+            "require": {
+                "ext-mbstring": "*",
+                "kariricode/contract": "^2.14.1",
+                "kariricode/exception": "^2.1",
+                "kariricode/router": "^6.0",
+                "php": "^8.4",
+                "psr/event-dispatcher": "^1.0",
+                "psr/log": "^3.0"
+            },
+            "suggest": {
+                "ext-pcntl": "Delivers SIGINT/SIGTERM/SIGHUP to Signalable commands (SignalMiddleware)",
+                "ext-posix": "Re-raises declined signals so the process ends by that signal",
+                "ext-tokenizer": "Required by AttributeCommandLoader to discover #[AsCommand] classes"
+            },
+            "type": "library",
+            "extra": {
+                "kariricode": {
+                    "arfa": {
+                        "level": 1,
+                        "version": "1.3"
+                    },
+                    "asvs": {
+                        "level": 1,
+                        "version": "5.0"
+                    },
+                    "spec": "4.8.1",
+                    "providers": [
+                        "KaririCode\\Console\\Provider\\ConsoleServiceProvider"
+                    ]
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "KaririCode\\Console\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Walmir Silva",
+                    "email": "walmir.silva@kariricode.org"
+                }
+            ],
+            "description": "KaririCode Console — terminal command framework (ARFA 1.3 L1, Specification 4.8.1)",
+            "keywords": [
+                "KaririCode",
+                "arfa",
+                "cli",
+                "command",
+                "console"
+            ],
+            "support": {
+                "issues": "https://github.com/KaririCode-PHP/console/issues",
+                "source": "https://github.com/KaririCode-PHP/console/tree/v6.1.0"
+            },
+            "time": "2026-12-18T10:05:19+00:00"
+        },
+        {
             "name": "kariricode/eventloop",
             "version": "v6.0.0",
             "source": {
@@ -432,6 +506,78 @@
             "time": "2026-12-18T05:04:44+00:00"
         },
         {
+            "name": "kariricode/router",
+            "version": "v6.0.1",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/KaririCode-PHP/router.git",
+                "reference": "9000de568c8b5a83cdb9216381cb2932ae7102fb"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/KaririCode-PHP/router/zipball/9000de568c8b5a83cdb9216381cb2932ae7102fb",
+                "reference": "9000de568c8b5a83cdb9216381cb2932ae7102fb",
+                "shasum": ""
+            },
+            "require": {
+                "kariricode/exception": "^2.0",
+                "php": "^8.4"
+            },
+            "suggest": {
+                "psr/event-dispatcher": "For Integration\\EventDispatcherBridge, which publishes match outcomes as PSR-14 events",
+                "psr/simple-cache": "For Integration\\SimpleCacheStore, which keeps the compiled route table in a PSR-16 cache"
+            },
+            "type": "library",
+            "extra": {
+                "kariricode": {
+                    "arfa": {
+                        "level": 1,
+                        "version": "1.3"
+                    },
+                    "asvs": {
+                        "level": 1,
+                        "version": "5.0"
+                    },
+                    "spec": "4.8.1",
+                    "error-code-range": "RO 5000–5099"
+                },
+                "branch-alias": {
+                    "dev-main": "6.x-dev"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "KaririCode\\Router\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Walmir Silva",
+                    "email": "walmir.silva@kariricode.org"
+                }
+            ],
+            "description": "Protocol-agnostic routing engine for PHP 8.4+: static routes in a hash map, parameterized routes in chunked PCRE with MARK verbs, typed parameter constraints, attribute and array route loading, URL generation and an OPcache-friendly compiled route table.",
+            "homepage": "https://kariricode.org/",
+            "keywords": [
+                "KaririCode",
+                "arfa",
+                "php84",
+                "protocol-agnostic",
+                "router",
+                "routing",
+                "url-generator"
+            ],
+            "support": {
+                "issues": "https://github.com/KaririCode-PHP/router/issues",
+                "source": "https://github.com/KaririCode-PHP/router"
+            },
+            "time": "2026-12-18T07:17:16+00:00"
+        },
+        {
             "name": "psr/event-dispatcher",
             "version": "1.0.0",
             "source": {
@@ -480,6 +626,56 @@
                 "source": "https://github.com/php-fig/event-dispatcher/tree/1.0.0"
             },
             "time": "2019-01-08T18:20:26+00:00"
+        },
+        {
+            "name": "psr/log",
+            "version": "3.0.2",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/php-fig/log.git",
+                "reference": "f16e1d5863e37f8d8c2a01719f5b34baa2b714d3"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/php-fig/log/zipball/f16e1d5863e37f8d8c2a01719f5b34baa2b714d3",
+                "reference": "f16e1d5863e37f8d8c2a01719f5b34baa2b714d3",
+                "shasum": ""
+            },
+            "require": {
+                "php": ">=8.0.0"
+            },
+            "type": "library",
+            "extra": {
+                "branch-alias": {
+                    "dev-master": "3.x-dev"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Psr\\Log\\": "src"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "PHP-FIG",
+                    "homepage": "https://www.php-fig.org/"
+                }
+            ],
+            "description": "Common interface for logging libraries",
+            "homepage": "https://github.com/php-fig/log",
+            "keywords": [
+                "log",
+                "psr",
+                "psr-3"
+            ],
+            "support": {
+                "source": "https://github.com/php-fig/log/tree/3.0.2"
+            },
+            "time": "2024-09-11T13:17:53+00:00"
         }
     ],
     "aliases": [],

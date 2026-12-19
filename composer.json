@@ -37,12 +37,14 @@
     },
     "require-dev": {
         "kariricode/async": "^6.0",
+        "kariricode/console": "^6.1",
         "kariricode/eventloop": "^6.0",
         "psr/event-dispatcher": "^1.0"
     },
     "suggest": {
         "ext-redis": "Core\\Driver\\RedisDriver",
         "kariricode/async": "Integration\\PromiseDispatcher",
+        "kariricode/console": "queue:work, through QueueServiceProvider (^6.1)",
         "kariricode/eventloop": "Integration\\EventLoopWorker and Integration\\CancellationBridge",
         "kariricode/rate-limiter": "A RateLimiter for Integration\\RateLimitedDriver",
         "psr/event-dispatcher": "Integration\\EventDispatchBridge (PSR-14)"
@@ -77,7 +79,17 @@
             "error-code-range": "QU 4000–4099",
             "providers": [
                 "KaririCode\\Queue\\Provider\\QueueServiceProvider"
-            ]
+            ],
+            "recipe": {
+                "files": {
+                    "recipe/queue.php": "config/packages/queue.php"
+                },
+                "env": {
+                    "QUEUE_NAME": "default",
+                    "REDIS_HOST": "127.0.0.1",
+                    "REDIS_PORT": "6379"
+                }
+            }
         },
         "branch-alias": {
             "dev-main": "5.x-dev"

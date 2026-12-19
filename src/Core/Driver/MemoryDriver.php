@@ -34,7 +34,7 @@ use Psr\Clock\ClockInterface;
  * Side effects: keeps jobs in this process's memory; nothing survives the
  * process or is shared with another one.
  *
- * References: ADR-003 (Optional Ecosystem Bridges via suggest); ADR-013 (The
+ * References: ADR-021 (queue:work and the recipe); ADR-003 (Optional Ecosystem Bridges via suggest); ADR-013 (The
  * Driver Owns the Clock).
  *
  * Example:

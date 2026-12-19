@@ -32,7 +32,7 @@ use Random\Randomizer;
  * queue.events.listener_error), and metrics. After each job it clears the
  * ContextStorage through JobQueue::clearContext().
  *
- * References: ADR-005 (Fiber-Native Workers for In-Process Concurrency);
+ * References: ADR-021 (queue:work and the recipe); ADR-005 (Fiber-Native Workers for In-Process Concurrency);
  * ADR-006 (Worker Resilience to Driver Faults); ADR-011 (Complexity Budgets
  * and Parameter Objects); ADR-012 (Exceptions, the QU Code Block 4000–4099
  * and the Service Provider), ADR-016 (Context Propagation Through the

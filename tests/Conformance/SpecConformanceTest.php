@@ -76,7 +76,7 @@ final class SpecConformanceTest extends TestCase
         }
 
         self::assertSame([], $found);
-        self::assertCount(78, self::types(), 'src/ holds the 78 types of SPEC-001 §2');
+        self::assertCount(79, self::types(), 'src/ holds the 79 types of SPEC-001 §2');
     }
 
     #[Test]
@@ -305,7 +305,7 @@ final class SpecConformanceTest extends TestCase
     public function adrsFollowTheCanonicalSections(): void
     {
         $adrs = glob(self::ROOT . '/docs/adr/ADR-[0-9][0-9][0-9]-*.md') ?: [];
-        self::assertCount(20, $adrs);
+        self::assertCount(21, $adrs);
 
         foreach ($adrs as $adr) {
             preg_match_all('/^## (.+)$/m', (string) file_get_contents($adr), $sections);
@@ -375,11 +375,11 @@ final class SpecConformanceTest extends TestCase
             'ADR-003: the event loop, promises and PSR-14 stay optional; exception 2.1 and async-primitives 4.2 classify by category (ADR-018)',
         );
         self::assertSame(
-            ['kariricode/async' => '^6.0', 'kariricode/eventloop' => '^6.0', 'psr/event-dispatcher' => '^1.0'],
+            ['kariricode/async' => '^6.0', 'kariricode/console' => '^6.1', 'kariricode/eventloop' => '^6.0', 'psr/event-dispatcher' => '^1.0'],
             $composer['require-dev'],
             'the optional integrations resolve with the runtime; the tools come from devkit.php (ADR-017)',
         );
-        self::assertSame(['ext-redis', 'kariricode/async', 'kariricode/eventloop', 'kariricode/rate-limiter', 'psr/event-dispatcher'], array_keys($composer['suggest']), 'ADR-003');
+        self::assertSame(['ext-redis', 'kariricode/async', 'kariricode/console', 'kariricode/eventloop', 'kariricode/rate-limiter', 'psr/event-dispatcher'], array_keys($composer['suggest']), 'ADR-003');
         self::assertSame(['version' => '1.3', 'level' => 1], $composer['extra']['kariricode']['arfa'], '§29.3 G4');
         self::assertSame(['version' => '5.0', 'level' => 1], $composer['extra']['kariricode']['asvs'], '§29.3 G4');
         self::assertSame('4.8.1', $composer['extra']['kariricode']['spec'], 'E-044');
@@ -391,7 +391,7 @@ final class SpecConformanceTest extends TestCase
     {
         $found = [];
         $allowed = ['KaririCode\\Queue', 'KaririCode\\AsyncPrimitives', 'KaririCode\\Contract', 'KaririCode\\Exception', 'Psr\\Clock'];
-        $optional = ['KaririCode\\Async', 'KaririCode\\EventLoop', 'Psr\\EventDispatcher'];
+        $optional = ['KaririCode\\Async', 'KaririCode\\Console', 'KaririCode\\EventLoop', 'Psr\\EventDispatcher'];
 
         foreach (self::files() as $relative => $file) {
             preg_match_all('/^use ((?:KaririCode|Psr)\\\\[A-Za-z]+)\\\\/m', (string) file_get_contents($file), $imports);
@@ -405,7 +405,7 @@ final class SpecConformanceTest extends TestCase
             }
         }
 
-        self::assertSame([], $found, 'kariricode/async, kariricode/eventloop and PSR-14 are optional and used by Integration/ only (ADR-003)');
+        self::assertSame([], $found, 'kariricode/async, kariricode/console, kariricode/eventloop and PSR-14 are optional and used by Integration/ only (ADR-003, ADR-021)');
     }
 
     #[Test]

@@ -66,7 +66,7 @@ use KaririCode\Queue\ValueObject\QueueTelemetry;
  * context current through the ContextPropagator, and clearContext() clears
  * the ContextStorage.
  *
- * References: ADR-003 (Optional Ecosystem Bridges via suggest); ADR-011
+ * References: ADR-021 (queue:work and the recipe); ADR-003 (Optional Ecosystem Bridges via suggest); ADR-011
  * (Complexity Budgets and Parameter Objects); ADR-012 (Exceptions, the QU
  * Code Block 4000–4099 and the Service Provider); ADR-013 (The Driver Owns
  * the Clock), ADR-014 (Inspection and Batch Progress in the Driver), ADR-015

@@ -66,6 +66,47 @@ final class RedisDriverTest extends TestCase
     }
 
     #[Test]
+    public function heartbeatRearmsAndRenewalUsesTheConfiguredServerDeadline(): void
+    {
+        $driver = new RedisDriver($this->redis, options: new RedisDriverOptions(prefix: $this->prefix, leaseSeconds: 1, heartbeat: true));
+        $driver->push('q', $this->envelope('heartbeat'));
+        $job = $driver->pop('q');
+        self::assertNotNull($job);
+        self::assertMatchesRegularExpression('/^[a-f0-9]{32}$/D', (string) $job->leaseReceipt);
+        $id = $job->id->value;
+        $reserved = $this->score('reserved', $id);
+        self::assertIsFloat($reserved);
+        usleep(10_000);
+        $driver->heartbeat('q', $job);
+        self::assertSame($reserved, $this->score('reserved', $id));
+        usleep(380_000);
+        $before = $this->serverMs();
+        $driver->heartbeat('q', $job);
+        $after = $this->serverMs();
+        $renewed = $this->score('reserved', $id);
+        self::assertGreaterThanOrEqual($before + 1000, $renewed);
+        self::assertLessThanOrEqual($after + 1000, $renewed);
+        usleep(10_000);
+        $driver->heartbeat('q', $job);
+        self::assertSame($renewed, $this->score('reserved', $id));
+        $driver->acknowledge('q', $job);
+    }
+
+    #[Test]
+    public function aReplayedHighPriorityJobPrecedesOrdinaryWork(): void
+    {
+        $driver = $this->driver();
+        $driver->push('q', $this->envelope('important', JobPriority::High));
+        $first = $driver->pop('q');
+        self::assertNotNull($first);
+        $driver->fail('q', $first, 'terminal');
+        $driver->push('q', $this->envelope('normal'));
+        self::assertTrue($driver->retryFailed('q', $first->id->value));
+        self::assertSame('important', self::payload($driver->pop('q')));
+        self::assertSame('normal', self::payload($driver->pop('q')));
+    }
+
+    #[Test]
     public function higherPriorityFirstThenFifoWithinAPriority(): void
     {
         $driver = $this->driver();

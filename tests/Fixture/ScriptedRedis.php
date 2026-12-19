@@ -22,12 +22,23 @@ final class ScriptedRedis extends \Redis
 
     public bool $failEval = false;
 
+    /** @var array<array-key, mixed>|null */
+    public ?array $evalReply = null;
+
+    /** @var array<array-key, mixed>|null */
+    public ?array $execReply = null;
+
     public int $discards = 0;
 
     /** @return \Redis|array<array-key, mixed>|false */
     #[\Override]
     public function exec(): \Redis|array|false
     {
+        $reply = $this->execReply;
+        if ($reply !== null) {
+            parent::discard();
+            return $reply;
+        }
         if ($this->abortExec) {
             parent::discard();
 
@@ -42,6 +53,9 @@ final class ScriptedRedis extends \Redis
     #[\Override]
     public function eval(string $script, array $args = [], int $num_keys = 0): mixed
     {
+        if ($this->evalReply !== null) {
+            return $this->evalReply;
+        }
         if ($this->failEnqueue) {
             throw new \RedisException('Connection reset by peer');
         }

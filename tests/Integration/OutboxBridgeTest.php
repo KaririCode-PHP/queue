@@ -125,6 +125,7 @@ final class OutboxBridgeTest extends TestCase
     /** @return iterable<string, array{string, string, string}> */
     public static function invalidRows(): iterable
     {
+        yield 'unknown route with matching payload' => ['e1', 'refund', str_replace('paid', 'refund', self::JSON)];
         yield 'unknown route' => ['e1', 'refund', self::JSON];
         yield 'invalid JSON' => ['e1', 'paid', '{'];
         yield 'array' => ['e1', 'paid', '[]'];
@@ -146,6 +147,13 @@ final class OutboxBridgeTest extends TestCase
         } catch (DecodeFailedException) {
             self::assertSame(0, $this->driver->size('billing'));
         }
+    }
+
+    #[Test]
+    public function noWhitespaceDestination(): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        new OutboxPublisher($this->driver, ['paid' => new DispatchOptions(queue: '   ')]);
     }
 
     #[Test]

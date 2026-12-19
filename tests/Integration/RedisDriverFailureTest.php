@@ -70,6 +70,65 @@ final class RedisDriverFailureTest extends TestCase
     }
 
     #[Test]
+    public function reconciliationRejectsANonNumericCursorBeforeIssuingAnyCommand(): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->driver()->reconcile('q', 'jobs', '-1');
+    }
+
+    #[Test]
+    public function aMalformedReservationNeverBecomesAJob(): void
+    {
+        $driver = $this->driver();
+        $job = self::envelope();
+        $payload = (new JsonJobSerializer())->serialize($job);
+        $delivery = [$job->id->value, $payload, 1, 'receipt'];
+        foreach ([0, 1, 2, 3] as $field) {
+            $invalid = $delivery;
+            $invalid[$field] = $field === 2 ? '1' : 123;
+            $this->redis->evalReply = $invalid;
+            self::assertNull($driver->pop('q'));
+            $missing = $delivery;
+            unset($missing[$field]);
+            $this->redis->evalReply = $missing;
+            self::assertNull($driver->pop('q'));
+        }
+        $this->redis->evalReply = $delivery;
+        self::assertSame('receipt', $this->driver()->pop('q')?->leaseReceipt);
+    }
+
+    #[Test]
+    public function anUnexpectedExecCodeIsNotAnEnqueueConfirmation(): void
+    {
+        $driver = $this->driver();
+        foreach ([0, 2, -1, 'ERR test'] as $unexpected) {
+            $this->redis->execReply = [$unexpected];
+            try {
+                $driver->push('q', self::envelope());
+                self::fail('unexpected result');
+            } catch (TransactionFailedException $failure) {
+                self::assertSame(0, $failure->failedReply);
+            }
+        }
+        $this->redis->execReply = [1, -1];
+        try {
+            $driver->size('q');
+            self::fail('negative count');
+        } catch (TransactionFailedException $failure) {
+            self::assertSame(1, $failure->failedReply);
+        }
+    }
+
+    #[Test]
+    public function recordsWithoutASeparatorAreNotPayloads(): void
+    {
+        $driver = $this->driver();
+        $job = self::envelope();
+        $this->redis->hSet($this->prefix . '{q}:jobs', $job->id->value, 'x' . (new JsonJobSerializer())->serialize($job));
+        self::assertNull($driver->find('q', $job->id->value));
+    }
+
+    #[Test]
     public function aFailureInsideTheTransactionDiscardsItAndKeepsTheConnectionUsable(): void
     {
         $driver = $this->driver();

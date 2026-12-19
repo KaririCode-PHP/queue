@@ -95,4 +95,25 @@ final class InvalidConfigurationException extends ConfigurationException impleme
         $failure->setting = 'context';
         return $failure;
     }
+
+    public static function dedicatedPostgresSession(): self
+    {
+        $failure = new self('The PostgreSQL queue needs a dedicated connection outside any transaction.');
+        $failure->setting = 'connection';
+        return $failure;
+    }
+
+    public static function postgresText(): self
+    {
+        $failure = new self('PostgreSQL text parameters cannot contain NUL.');
+        $failure->setting = 'parameter';
+        return $failure;
+    }
+
+    public static function postgresRange(string $setting): self
+    {
+        $failure = new self('The PostgreSQL setting must be a positive 32-bit integer.');
+        $failure->setting = $setting;
+        return $failure;
+    }
 }

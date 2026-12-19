@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Integration;
 
+use KaririCode\Queue\Core\Driver\PostgresDriver;
 use KaririCode\Queue\Core\Driver\RedisDriver;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Core\Worker\FiberContext;
@@ -13,11 +14,11 @@ use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 
 /**
- * Publish one ORM OutboxRelay row to a configured Redis destination.
+ * Publish one ORM OutboxRelay row to a configured Redis or PostgreSQL destination.
  *
- * Preconditions: allow OutboxJob in the serializer. Bound Redis I/O while
+ * Preconditions: allow OutboxJob in the serializer. Bound backend I/O while
  * the SQL row is locked. Only application configuration selects a queue.
- * Thread-safety: one publisher and Redis connection per relay worker.
+ * Thread-safety: one publisher and dedicated connection per relay worker.
  * Side effects: dispatch, or throw so that the relay accounts for failure.
  * Example:
  *
@@ -34,7 +35,7 @@ final readonly class OutboxPublisher
     private JobQueue $queue;
 
     /** @param array<array-key, DispatchOptions> $routes Event type to destination. */
-    public function __construct(RedisDriver $driver, private array $routes)
+    public function __construct(RedisDriver|PostgresDriver $driver, private array $routes)
     {
         if ($routes === []) {
             throw InvalidConfigurationException::blank('outbox routes');

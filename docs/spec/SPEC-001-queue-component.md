@@ -14,9 +14,9 @@ NOT, SHOULD and MAY are used as in RFC 2119.
 
 kariricode/queue moves jobs from the code that dispatches them to workers
 that run them later: a `JobQueue` dispatches and processes, drivers keep the
-jobs (in memory, in Redis, or nowhere), a middleware pipeline wraps each
+jobs (in memory, in Redis, in PostgreSQL, or nowhere), a middleware pipeline wraps each
 run, and three workers poll: one job at a time, several in fibers, or on an
-event loop. Delivery on Redis is at least once. Failed jobs are retried with
+event loop. Delivery on Redis and PostgreSQL is at least once. Failed jobs are retried with
 a backoff, and jobs that cannot succeed go to a dead-letter queue.
 
 The package holds no static state. Envelope timestamps come from the driver's
@@ -52,6 +52,7 @@ durations use `hrtime()`. Each Redis reservation uses 16 bytes from `Random\Rand
 | `Core` | `QueueStatus` | Pending, processing, failed and total at an instant |
 | `Core\Driver` | `MemoryDriver` | Jobs in process memory (§7.2) |
 | `Core\Driver` | `NullDriver` | Accepts and counts pushes, keeps nothing (§7.2) |
+| `Core\Driver` | `PostgresDriver`, `PostgresDriverOptions`, internal `PostgresSession` | PostgreSQL claims and lease policy (§7.6) |
 | `Core\Driver` | `RedisDriver` | Lease-based at-least-once delivery on ext-redis (§7.3) |
 | `Core\Driver` | `RedisDriverOptions` | Key prefix, lease, batch lifetime, optional heartbeat |
 | `Core\Middleware` | `TimeoutMiddleware`, `RetryMiddleware`, `DeduplicationMiddleware`, `LoggingMiddleware` | §6 |
@@ -67,7 +68,7 @@ durations use `hrtime()`. Each Redis reservation uses 16 bytes from `Random\Rand
 | `Exception` | `QuCode` | The codes of block 4000–4099, prefix QU (§14) |
 | `Exception` | `QueueException` and five interfaces that keep the 5.x names of the failures | §14 |
 | `Exception` | seventeen final exceptions, one per code | §14 |
-| `Integration` | `OutboxPublisher`, `OutboxJob`, `OutboxConsumer` | ORM relay to Redis and transactional inbox (§11) |
+| `Integration` | `OutboxPublisher`, `OutboxJob`, `OutboxConsumer` | ORM relay to Redis or PostgreSQL and transactional inbox (§11) |
 | `Integration` | `EventLoopWorker` | Polling on event-loop timers (§9.4) |
 | `Integration` | `CancellationBridge` | Stops a `Stoppable` when a token is cancelled (§11) |
 | `Integration` | `PromiseDispatcher` | Dispatch that returns a promise (§11) |
@@ -104,7 +105,7 @@ closures, resources or connections.
 | `processedAt`, `failedAt`, `failReason` | Its history | null |
 | `stamps` | `array<string, mixed>` for middleware (`timeout`, `dedup_key`) | `[]` |
 | `context` | `array<string, string>` headers (§10) | `[]` |
-| `leaseReceipt` | Opaque reservation identity, cleared before Redis serialization | null |
+| `leaseReceipt` | Opaque reservation identity, cleared before backend serialization | null |
 
 `canRetry()` is true for a `Failed` envelope whose `attempts` is at most
 `maxRetries`: a job runs at most `maxRetries + 1` times.
@@ -249,10 +250,10 @@ The defaults of the optional arguments are part of the contract
 (`pop($queue, 0)`, `peek($queue, 50, 0)`, `failed($queue, 50)`) and every
 built-in driver keeps them.
 
-| Capability | `MemoryDriver` | `RedisDriver` | `NullDriver` |
-|---|---|---|---|
-| `Priority`, `DelayedDispatch`, `AtomicBatch`, `DeadLetterQueue`, `Acknowledgment` | yes | yes | no |
-| `BlockingPop` | no | no | no |
+| Capability | `MemoryDriver` | `RedisDriver` | `PostgresDriver` | `NullDriver` |
+|---|---|---|---|---|
+| `Priority`, `DelayedDispatch`, `AtomicBatch`, `DeadLetterQueue`, `Acknowledgment` | yes | yes | yes | no |
+| `BlockingPop` | no | no | yes | no |
 
 ### 7.2 MemoryDriver and NullDriver
 
@@ -323,6 +324,26 @@ attempt returns `null` without touching the inner driver and is counted as
 `queue.rate_limited`; the job keeps its place and its attempts. Every other
 operation and the clock go to the inner driver; the name is the inner name
 plus `+rate-limited`.
+
+### 7.6 PostgreSQL (ADR-023)
+
+Use resources/postgresql.sql and a dedicated session outside application
+transactions. A batch of fresh jobs MUST commit together with its counters.
+A duplicate live identifier within a queue rejects the insert. A retry of a
+reserved job goes through push with its receipt. A claim MUST skip locked rows,
+choose by priority and position among eligible rows and issue a fresh receipt.
+Database time controls delays and expiry. Redelivery spends an attempt. The
+driver checks ownership and the deadline after acquiring the lock. Settlement,
+DLQ replay and their counter changes MUST commit together. Unreadable rows
+enter quarantine, included in status failures and excluded from replay.
+Flush deletes waiting and reserved jobs, returns the waiting count and leaves
+historical counters, dead letters and quarantine intact.
+
+Timed pop subscribes before checking the table. Notifications only wake
+consumers. Recheck periodically even without notifications (default 250 ms).
+A timeout limits waiting for notifications. Bound SQL and network time
+separately. The optional heartbeat runs cooperatively at one third of the
+lease (default lease 300 seconds). A blocked thread cannot renew.
 
 ## 8. Serialization (ADR-010)
 
@@ -435,6 +456,7 @@ keeps one context per fiber.
 | `PromiseDispatcher($queue, $loop)` | kariricode/async | `dispatch()` and `dispatchBatch()` on the loop's next tick; the promise resolves with what was dispatched, or rejects with the failure; it reports the enqueueing, never the job's outcome |
 | `RateLimitedDriver` | a `Resilience\RateLimiter` (kariricode/rate-limiter) | §7.5 |
 | `EventDispatchBridge($dispatcher)` | psr/event-dispatcher | §12.3 |
+| `PostgresDriver` | ext-pdo_pgsql | §7.6 |
 | `RedisDriver` | ext-redis | §7.3 |
 
 Using a class without its package fails with PHP's class-not-found error.
@@ -548,14 +570,14 @@ keep their codes, async-primitives' `TimeoutException` and
 
 ## 15. Limits
 
-- **At least once.** On Redis a job can run twice after its lease expires;
+- **At least once.** On Redis or PostgreSQL a job can run twice after its lease expires;
   handlers SHOULD be idempotent.
-- **Polling.** No driver blocks on pop; workers poll with backoff.
+- **Polling.** Stock workers poll with backoff. Only PostgreSQL offers a timed wait.
 - **Deduplication** is per process; across processes it needs a lock at
   dispatch, which this package does not provide.
 - **Cooperative fibers.** A job that blocks without cooperating holds every
   fiber of its worker; hard timeouts need ext-pcntl and no fiber.
-- **Brokers.** Drivers exist for memory and Redis only; AMQP, SQS and Redis
+- **Brokers.** Drivers exist for memory, Redis and PostgreSQL; AMQP, SQS and Redis
   Streams are not provided.
 - **Key rotation.** A signed payload verifies with one key; rotating it
   requires draining the queue.

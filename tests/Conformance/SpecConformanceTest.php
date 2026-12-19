@@ -76,7 +76,7 @@ final class SpecConformanceTest extends TestCase
         }
 
         self::assertSame([], $found);
-        self::assertCount(86, self::types(), 'src/ holds the 86 types of SPEC-001 §2');
+        self::assertCount(89, self::types(), 'src/ holds the 89 types of SPEC-001 §2');
     }
 
     #[Test]
@@ -305,7 +305,7 @@ final class SpecConformanceTest extends TestCase
     public function adrsFollowTheCanonicalSections(): void
     {
         $adrs = glob(self::ROOT . '/docs/adr/ADR-[0-9][0-9][0-9]-*.md') ?: [];
-        self::assertCount(22, $adrs);
+        self::assertCount(23, $adrs);
 
         foreach ($adrs as $adr) {
             preg_match_all('/^## (.+)$/m', (string) file_get_contents($adr), $sections);
@@ -379,7 +379,7 @@ final class SpecConformanceTest extends TestCase
             $composer['require-dev'],
             'the optional integrations resolve with the runtime; the tools come from devkit.php (ADR-017)',
         );
-        self::assertSame(['ext-redis', 'kariricode/async', 'kariricode/console', 'kariricode/eventloop', 'kariricode/rate-limiter', 'psr/event-dispatcher'], array_keys($composer['suggest']), 'ADR-003');
+        self::assertSame(['ext-pdo_pgsql', 'ext-redis', 'kariricode/async', 'kariricode/console', 'kariricode/eventloop', 'kariricode/rate-limiter', 'psr/event-dispatcher'], array_keys($composer['suggest']), 'ADR-003');
         self::assertSame(['version' => '1.3', 'level' => 1], $composer['extra']['kariricode']['arfa'], '§29.3 G4');
         self::assertSame(['version' => '5.0', 'level' => 1], $composer['extra']['kariricode']['asvs'], '§29.3 G4');
         self::assertSame('4.8.1', $composer['extra']['kariricode']['spec'], 'E-044');

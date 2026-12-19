@@ -8,11 +8,11 @@
 [![ASVS](https://img.shields.io/badge/ASVS-5.0%20level%201-blue)](SECURITY.md)
 [![Spec](https://img.shields.io/badge/Spec-4.8.1-blue)](https://github.com/KaririCode-PHP/specification/releases/tag/v4.8.1)
 
-Job queue with memory and Redis drivers, a middleware pipeline, fiber workers, batches and dead letters.
+Job queue with memory, Redis and PostgreSQL drivers, a middleware pipeline, fiber workers, batches and dead letters.
 
-Job queue for PHP 8.4: drivers for memory and Redis, a middleware
+Job queue for PHP 8.4: drivers for memory, Redis and PostgreSQL, a middleware
 pipeline, three kinds of worker (one job at a time, fibers, event loop),
-batches and dead letters. On Redis, delivery is at least once: a job leaves
+batches and dead letters. On Redis and PostgreSQL, delivery is at least once: a job leaves
 the store only when it is acknowledged, dead-lettered or pushed again.
 
 ## Contents
@@ -49,6 +49,7 @@ it:
 
 | Package | Enables |
 |---|---|
+| ext-pdo_pgsql | `Core\Driver\PostgresDriver` |
 | ext-redis | `Core\Driver\RedisDriver` |
 | kariricode/eventloop | `Integration\EventLoopWorker`, `Integration\CancellationBridge` |
 | kariricode/async | `Integration\PromiseDispatcher` |
@@ -104,7 +105,7 @@ QueueServiceProvider::createWorker($queue)->run(maxJobs: 1);
 
 `create()` adds the default middleware: a 60-second job timeout and the
 classification of failures as retriable or permanent. Handlers MUST be
-idempotent: on Redis a job runs again if its worker dies before
+idempotent: on Redis and PostgreSQL a job runs again if its worker dies before
 acknowledging it.
 
 ## Dispatching
@@ -200,13 +201,13 @@ mutable singletons, transactions or globals outside that storage.
 ## Transactional Outbox and Inbox
 
 A payment and its event commit together in the ORM. A separate relay
-publishes the event. If that relay dies after Redis accepts a job, the
+publishes the event. If that relay dies after the destination accepts a job, the
 next poll can enqueue another copy. The consumer deduplicates by event
 identity across both transport IDs.
 
 ```php
 // illustrative — the application supplies a dedicated relay connection,
-// a RedisDriver, a consuming JobQueue and a transactional Inbox.
+// a RedisDriver or PostgresDriver, a consuming JobQueue and a transactional Inbox.
 use KaririCode\ORM\Core\Outbox\OutboxRelay;
 use KaririCode\Queue\Integration\OutboxConsumer;
 use KaririCode\Queue\Integration\OutboxJob;
@@ -230,10 +231,10 @@ Use a trusted producer. This adapter expects top-level nonblank strings
 The two identity fields must match the database row. The adapter maps the
 other two to `tenant_id` and `correlation_id`. Configure both sides with a
 serializer allowing `OutboxJob::class` and protect payload integrity
-(ADR-010). Configure a finite Redis read timeout. The relay holds a row
+(ADR-010). Set finite backend timeouts and use separate relay and queue connections. The relay holds a row
 lock during publication. Monitor the ORM's retry and dead states separately
-from the queue's DLQ. The published state means Redis accepted the push.
-Durability after a broker failure depends on the Redis deployment.
+from the queue's DLQ. The published state means the destination accepted the push.
+Durability after a broker failure depends on the backend deployment.
 
 The Inbox key combines tenant, stable consumer name, event type and event ID.
 Two separate events for one business operation need an additional business
@@ -346,10 +347,10 @@ cancellation token is cancelled.
 
 ## Drivers
 
-| Capability | `MemoryDriver` | `RedisDriver` | `NullDriver` |
-|---|---|---|---|
-| Priority, delays, atomic batches, dead letters, acknowledgement | yes | yes | no |
-| Blocking pop | no | no | no |
+| Capability | `MemoryDriver` | `RedisDriver` | `PostgresDriver` | `NullDriver` |
+|---|---|---|---|---|
+| Priority, delays, atomic batches, dead letters, acknowledgement | yes | yes | yes | no |
+| Blocking pop | no | no | yes | no |
 
 `RedisDriver` keeps a queue's keys under one hash tag, so a queue lives in
 one Redis Cluster slot. Pop is one Lua script that reserves the next job
@@ -360,6 +361,51 @@ the longest job runtime unless heartbeat is enabled. With heartbeat, allow
 for the longest gap between renewals. Redis TIME governs lease expiry. A payload that does not
 decode is moved to a `poison` list. `MemoryDriver` keeps jobs in the
 process: tests and single-process tools.
+
+### PostgreSQL
+
+Install ext-pdo_pgsql. Use a dedicated session with a trusted search path.
+Apply the migration once from the package directory with an owner role.
+
+```bash
+psql -v ON_ERROR_STOP=1 -f resources/postgresql.sql
+```
+
+```php
+// illustrative — same signed serializer and handler as in Usage, credentials via libpq
+use KaririCode\Queue\Core\Driver\PostgresDriver;
+use KaririCode\Queue\Core\Driver\PostgresDriverOptions;
+use KaririCode\Queue\Provider\QueueServiceProvider;
+
+$db = Pdo\Pgsql::connect('pgsql:dbname=app');
+$db->exec("SET statement_timeout TO '5s'");
+$driver = new PostgresDriver(
+    connection: $db,
+    serializer: $serializer,
+    options: new PostgresDriverOptions(leaseSeconds: 60, heartbeat: true),
+);
+$queue = QueueServiceProvider::create(driver: $driver);
+$queue->registerHandler(SendWelcomeEmail::class, new SendWelcomeEmailHandler());
+$queue->dispatch(new SendWelcomeEmail(userId: 42));
+$queue->processNext();
+```
+
+A claim skips locked rows. Database time and a new receipt fence each delivery.
+Call `pop('default', timeoutSeconds: 2)` in a synchronous consumer to wait for
+notifications. This reserves the job and requires settlement. Stock workers
+poll without a blocking wait. PDO calls are synchronous and a heartbeat runs
+only when execution cooperates. Keep the lease above the longest blocking gap.
+Use session affinity for LISTEN and a separate connection for business writes.
+Size retention for dead letters, quarantined rows and batch history explicitly.
+
+Run the crash and wake-up lab against a disposable PostgreSQL database with
+libpq PG variables, pcntl, posix and permission to create a schema.
+
+```bash
+QUEUE_TEST_PG=1 php -d memory_limit=64M -d opcache.enable_cli=0 tools/quality/bench-queue-pgsql.php
+```
+
+### Inspection
 
 Every driver is also a `QueueInspector`:
 
@@ -462,7 +508,7 @@ the container when they are bound.
 
 ## Limits
 
-- On Redis, delivery is at least once: a job can run more than once, and each redelivery spends an attempt, so handlers must be idempotent ([ADR-009](docs/adr/ADR-009-redis-at-least-once-delivery.md)).
+- On Redis and PostgreSQL, delivery is at least once: a job can run more than once, and each redelivery spends an attempt, so handlers must be idempotent ([ADR-009](docs/adr/ADR-009-redis-at-least-once-delivery.md)).
 - Signal handlers are process-wide: registering one replaces any other pcntl handler for that signal ([ADR-001](docs/adr/ADR-001-signal-handler-composition.md)).
 - A bridge used without its package fails with PHP's class-not-found error: a plain installation pulls no event loop, promise library or PSR-14 dispatcher ([ADR-003](docs/adr/ADR-003-optional-ecosystem-bridges.md)).
 
@@ -542,7 +588,7 @@ This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and ASVS
 
 ## Compatibility
 
-The 84 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 2 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
+The 86 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 3 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
 
 ## Development
 

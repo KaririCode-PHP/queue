@@ -65,8 +65,8 @@ use Psr\Clock\ClockInterface;
  *
  * leaseSeconds must exceed the longest job runtime — keep it above the
  * TimeoutMiddleware limit, or a job still running is redelivered to
- * another worker. Delays and leases use the client clock; keep worker
- * hosts NTP-synchronised.
+ * another worker. Redis TIME governs priority, delay and lease deadlines.
+ * Each delivery has an opaque receipt. Drain pre-upgrade workers before rollout.
  *
  * Not supported: blocking pop (a Lua script cannot block), so workers
  * poll with adaptive backoff.
@@ -114,8 +114,21 @@ final class RedisDriver implements QueueDriver
     private const int PRIORITY_WEIGHT = 10_000_000_000_000;
     private const int MAINTENANCE_BATCH = 100;
 
+    // The receipt is independent of the attempt count, which resets on retry.
+    // A UUID cannot collide with the prefixed hash field used for its receipt.
+    private const string LEASE = <<<'LUA'
+        local t = redis.call('TIME')
+        local now = tonumber(t[1])*1000 + math.floor(tonumber(t[2])/1000)
+        local function owns(id,receipt)
+            local deadline = redis.call('ZSCORE',KEYS[2],id)
+            return deadline and tonumber(deadline) > now and receipt ~= ''
+                and redis.call('HGET',KEYS[5],'@' .. id) == receipt
+        end
+
+        LUA;
+
     // Validate every key and counter before the first write. EXEC does not roll back.
-    private const string PUSH_SCRIPT = <<<'LUA'
+    private const string PUSH_SCRIPT = self::LEASE . <<<'LUA'
         local types = {'hash','zset','zset','zset','hash'}
         for i,key in ipairs(KEYS) do
             local t = redis.call('TYPE', key).ok
@@ -129,10 +142,21 @@ final class RedisDriver implements QueueDriver
                 end
             end
         end
-        for i = 2,#ARGV,5 do
-            local id, score, payload, due, batch = unpack(ARGV,i,i+4)
+        local seen = {}
+        for i = 2,#ARGV,6 do
+            local id, receipt = ARGV[i], ARGV[i+5]
+            if seen[id] then return 'DUPLICATE_ID' end
+            seen[id] = true
+            if receipt ~= '' or redis.call('ZSCORE',KEYS[2],id) then
+                if not owns(id,receipt) then return 'STALE_LEASE' end
+            end
+        end
+        for i = 2,#ARGV,6 do
+            local id, weight, payload, delay, batch = unpack(ARGV,i,i+4)
+            local score = string.format('%.0f',now - tonumber(weight))
+            local due = delay == '' and '' or now + tonumber(delay)
             redis.call('HSET',KEYS[1],id,score .. '|' .. payload)
-            redis.call('HDEL',KEYS[5],id)
+            redis.call('HDEL',KEYS[5],id,'@' .. id)
             redis.call('ZREM',KEYS[2],id)
             if due == '' then
                 redis.call('ZREM',KEYS[4],id)
@@ -166,12 +190,12 @@ final class RedisDriver implements QueueDriver
 
     /**
      * KEYS: jobs, ready, delayed, reserved, deliveries
-     * ARGV: nowMs, leaseExpiresAtMs, batchSize
+     * ARGV: receipt, lease duration in ms, batchSize
      * Scores are passed as strings: Lua would round numbers to 14 digits.
      */
-    private const string POP_SCRIPT = <<<'LUA'
+    private const string POP_SCRIPT = self::LEASE . <<<'LUA'
         local function requeue(source)
-          local due = redis.call('ZRANGEBYSCORE', source, '-inf', ARGV[1], 'LIMIT', 0, ARGV[3])
+          local due = redis.call('ZRANGEBYSCORE', source, '-inf', now, 'LIMIT', 0, ARGV[3])
           for _, id in ipairs(due) do
             redis.call('ZREM', source, id)
             local entry = redis.call('HGET', KEYS[1], id)
@@ -196,11 +220,12 @@ final class RedisDriver implements QueueDriver
           return false
         end
 
-        redis.call('ZADD', KEYS[4], ARGV[2], id)
+        redis.call('ZADD', KEYS[4], now + tonumber(ARGV[2]), id)
+        redis.call('HSET', KEYS[5], '@' .. id, ARGV[1])
         local deliveries = redis.call('HINCRBY', KEYS[5], id, 1)
         local sep = string.find(entry, '|', 1, true)
 
-        return {id, string.sub(entry, sep + 1), deliveries}
+        return {id, string.sub(entry, sep + 1), deliveries, ARGV[1]}
         LUA;
 
     /**
@@ -210,12 +235,21 @@ final class RedisDriver implements QueueDriver
      * KEYS: jobs, reserved, ready, delayed, deliveries, failed, batch
      * ARGV: job ID, batch field ('' for none), batch TTL, dead letter ('' for none)
      */
-    private const string SETTLE_SCRIPT = <<<'LUA'
+    private const string SETTLE_SCRIPT = self::LEASE . <<<'LUA'
+        if redis.call('HEXISTS',KEYS[1],ARGV[1]) == 0 then return 0 end
+        if not owns(ARGV[1],ARGV[5]) then return -1 end
+        if ARGV[4] ~= '' then redis.call('LLEN',KEYS[6]) end
+        if ARGV[2] ~= '' then
+            local count = redis.call('HGET',KEYS[7],ARGV[2]) or '0'
+            if not string.match(count,'^%d+$') or #count > 13 or tostring(tonumber(count)) ~= count then
+                return redis.error_reply('INVALID_BATCH_COUNTER')
+            end
+        end
         local removed = redis.call('HDEL', KEYS[1], ARGV[1])
         redis.call('ZREM', KEYS[2], ARGV[1])
         redis.call('ZREM', KEYS[3], ARGV[1])
         redis.call('ZREM', KEYS[4], ARGV[1])
-        redis.call('HDEL', KEYS[5], ARGV[1])
+        redis.call('HDEL', KEYS[5], ARGV[1], '@' .. ARGV[1])
         if ARGV[4] ~= '' then
             redis.call('LPUSH', KEYS[6], ARGV[4])
         end
@@ -241,7 +275,7 @@ final class RedisDriver implements QueueDriver
         end
         redis.call('ZREM', KEYS[3], ARGV[1])
         redis.call('ZREM', KEYS[4], ARGV[1])
-        redis.call('HDEL', KEYS[5], ARGV[1])
+        redis.call('HDEL', KEYS[5], ARGV[1], '@' .. ARGV[1])
         if ARGV[2] ~= '' then
             redis.call('HINCRBY', KEYS[6], 'cancelled', 1)
             redis.call('EXPIRE', KEYS[6], ARGV[3])
@@ -266,7 +300,7 @@ final class RedisDriver implements QueueDriver
         local availableAt = redis.call('ZSCORE', KEYS[4], ARGV[1])
         redis.call('ZREM', KEYS[3], ARGV[1])
         redis.call('ZREM', KEYS[4], ARGV[1])
-        redis.call('HDEL', KEYS[5], ARGV[1])
+        redis.call('HDEL', KEYS[5], ARGV[1], '@' .. ARGV[1])
         redis.call('HSET', KEYS[6], ARGV[1], ARGV[2])
         if availableAt then
             redis.call('ZADD', KEYS[8], availableAt, ARGV[1])
@@ -291,10 +325,36 @@ final class RedisDriver implements QueueDriver
         return removed
         LUA;
 
+    private const string MAINTAIN_SCRIPT = self::LEASE . <<<'LUA'
+        local id = ARGV[1]
+        if not owns(id,ARGV[2]) then return -1 end
+        if ARGV[3] ~= 'release' then
+            redis.call('ZADD',KEYS[2],now + tonumber(ARGV[3]),id)
+        else
+            local record = redis.call('HGET',KEYS[1],id)
+            local sep = string.find(record,'|',1,true)
+            redis.call('ZADD',KEYS[3],string.sub(record,1,sep-1),id)
+            redis.call('ZREM',KEYS[2],id)
+            redis.call('HDEL',KEYS[5],id,'@' .. id)
+        end
+        return 1
+        LUA;
+
+    private const string QUARANTINE_SCRIPT = self::LEASE . <<<'LUA'
+        if not owns(ARGV[1],ARGV[2]) then return -1 end
+        redis.call('LPUSH',KEYS[6],ARGV[3])
+        redis.call('ZREM',KEYS[2],ARGV[1])
+        redis.call('HDEL',KEYS[1],ARGV[1])
+        redis.call('HDEL',KEYS[5],ARGV[1],'@' .. ARGV[1])
+        return 1
+        LUA;
+
     /** Which script each operation runs. */
     private const array SCRIPTS = [
         'acknowledge' => self::SETTLE_SCRIPT,
         'fail' => self::SETTLE_SCRIPT,
+        'renew' => self::MAINTAIN_SCRIPT,
+        'release' => self::MAINTAIN_SCRIPT,
         'remove' => self::REMOVE_SCRIPT,
         'move' => self::MOVE_SCRIPT,
         'retryFailed' => self::RETRY_FAILED_SCRIPT,
@@ -362,17 +422,17 @@ final class RedisDriver implements QueueDriver
             return null;
         }
 
-        [$jobId, $payload, $deliveries] = $reservation;
+        [$jobId, $payload, $deliveries, $receipt] = $reservation;
 
         try {
             $envelope = $this->serializer->deserialize($payload);
         } catch (MalformedPayloadException $exception) {
-            $this->quarantine(queueName: $queueName, jobId: $jobId, payload: $payload);
+            $this->quarantine(queueName: $queueName, jobId: $jobId, payload: $payload, receipt: $receipt);
 
             throw PopFailedException::onQueue($queueName, $exception);
         }
 
-        return $this->accountForCrashedDeliveries(queueName: $queueName, envelope: $envelope, deliveries: $deliveries);
+        return $this->accountForCrashedDeliveries(queueName: $queueName, envelope: $envelope->withLeaseReceipt($receipt), deliveries: $deliveries);
     }
 
     #[\Override]
@@ -387,7 +447,7 @@ final class RedisDriver implements QueueDriver
         $deadLetter = $envelope->status === JobStatus::DeadLetter
             ? $envelope
             : $envelope->withFailed($envelope->failReason ?? $reason, $this->clock->now())->withStatus(JobStatus::DeadLetter);
-        $this->settle(operation: 'fail', queueName: $queueName, envelope: $envelope, deadLetter: $this->serializer->serialize($deadLetter));
+        $this->settle(operation: 'fail', queueName: $queueName, envelope: $envelope, deadLetter: $this->serializer->serialize($deadLetter->withLeaseReceipt(null)));
     }
 
     // ── Inspection ───────────────────────────────────────────────────────
@@ -627,13 +687,13 @@ final class RedisDriver implements QueueDriver
     /** @return list<string> */
     private function entry(JobEnvelope $envelope, string $index): array
     {
-        $now = $this->nowMs();
         return [
             $envelope->id->value,
-            (string) ($now - $envelope->priority->value * self::PRIORITY_WEIGHT),
-            $this->serializer->serialize($envelope),
-            $envelope->isDelayed() ? (string) ($now + $envelope->delaySeconds * 1000) : '',
+            (string) ($envelope->priority->value * self::PRIORITY_WEIGHT),
+            $this->serializer->serialize($envelope->withLeaseReceipt(null)),
+            $envelope->isDelayed() ? (string) ($envelope->delaySeconds * 1000) : '',
             $index,
+            $envelope->leaseReceipt ?? '',
         ];
     }
 
@@ -716,7 +776,7 @@ final class RedisDriver implements QueueDriver
             throw TransactionFailedException::aborted(operation: $operation, queueName: $queueName, redisError: $this->consumeError());
         }
         foreach ($replies as $offset => $reply) {
-            if (!\is_int($reply) || ($operation === 'push' && $reply !== 1)) {
+            if (!\is_int($reply) || ($reply < 0 || ($operation === 'push' && $reply !== 1))) {
                 $error = $this->consumeError();
                 throw TransactionFailedException::partial(
                     operation: $operation,
@@ -732,23 +792,25 @@ final class RedisDriver implements QueueDriver
     /**
      * Run the pop script: promote due jobs, reclaim expired leases, reserve one.
      *
-     * @return array{string, string, int}|null job id, payload and deliveries
+     * @return array{string, string, int, string}|null job id, payload and deliveries
      */
     private function reserve(string $queueName): ?array
     {
-        $now = $this->nowMs();
-
         try {
-            return self::reservation($this->redis->eval(self::POP_SCRIPT, [
+            $result = self::reservation($this->redis->eval(self::POP_SCRIPT, [
                 $this->key($queueName, 'jobs'),
                 $this->key($queueName, 'ready'),
                 $this->key($queueName, 'delayed'),
                 $this->key($queueName, 'reserved'),
                 $this->key($queueName, 'deliveries'),
-                (string) $now,
-                (string) ($now + $this->leaseSeconds * 1000),
+                bin2hex((new \Random\Randomizer())->getBytes(16)),
+                (string) ($this->leaseSeconds * 1000),
                 (string) self::MAINTENANCE_BATCH,
             ], 5));
+            if ($result === null && $this->redis->getLastError() !== null) {
+                throw ScriptFailedException::errorReply(operation: 'pop', queueName: $queueName, redisError: $this->consumeError());
+            }
+            return $result;
         } catch (\RedisException $exception) {
             throw PopFailedException::onQueue($queueName, $exception);
         }
@@ -758,12 +820,12 @@ final class RedisDriver implements QueueDriver
      * The job ID, payload and delivery count the pop script returned, or
      * null when it reserved nothing.
      *
-     * @return array{string, string, int}|null
+     * @return array{string, string, int, string}|null
      */
     private static function reservation(mixed $reply): ?array
     {
-        if (\is_array($reply) && isset($reply[0], $reply[1], $reply[2]) && \is_string($reply[0]) && \is_string($reply[1]) && \is_int($reply[2])) {
-            return [$reply[0], $reply[1], $reply[2]];
+        if (\is_array($reply) && isset($reply[0], $reply[1], $reply[2], $reply[3]) && \is_string($reply[0]) && \is_string($reply[1]) && \is_int($reply[2]) && \is_string($reply[3])) {
+            return [$reply[0], $reply[1], $reply[2], $reply[3]];
         }
 
         return null;
@@ -788,17 +850,14 @@ final class RedisDriver implements QueueDriver
         return $envelope;
     }
 
-    private function quarantine(string $queueName, string $jobId, string $payload): void
+    private function quarantine(string $queueName, string $jobId, string $payload, string $receipt): void
     {
         try {
-            $this->transaction(operation: 'quarantine', queueName: $queueName, commands: function (\Redis $redis) use ($queueName, $jobId, $payload): void {
-                $redis->zRem($this->key($queueName, 'reserved'), $jobId);
-                $redis->hDel($this->key($queueName, 'jobs'), $jobId);
-                $redis->hDel($this->key($queueName, 'deliveries'), $jobId);
-                $redis->lPush($this->key($queueName, 'poison'), $payload);
+            $this->transaction(operation: 'quarantine', queueName: $queueName, commands: function (\Redis $redis) use ($queueName, $jobId, $payload, $receipt): void {
+                $redis->eval(self::QUARANTINE_SCRIPT, [...$this->jobKeys($queueName), $this->key($queueName, 'poison'), $jobId, $receipt, $payload], 6);
             });
         } catch (DriverFailureException) {
-            // Left reserved: the lease expires and quarantine is retried on the next delivery
+            // Do not erase the reservation when quarantine is unavailable.
         }
     }
 
@@ -824,12 +883,20 @@ final class RedisDriver implements QueueDriver
         return $this->prefix . '{' . $queueName . '}:' . $suffix;
     }
 
-    private function nowMs(): int
+    /** Extend only a current, unexpired delivery. */
+    public function renew(string $queueName, JobEnvelope $envelope): void
     {
-        // Integer arithmetic: going through a float can lose the last millisecond
-        $now = $this->clock->now();
+        $this->script(operation: 'renew', queueName: $queueName, keys: $this->jobKeys($queueName), arguments: [
+            $envelope->id->value, $envelope->leaseReceipt ?? '', (string) ($this->leaseSeconds * 1000),
+        ]);
+    }
 
-        return (int) $now->format('U') * 1000 + (int) $now->format('v');
+    /** Return a current delivery to ready without spending a crash attempt. */
+    public function release(string $queueName, JobEnvelope $envelope): void
+    {
+        $this->script(operation: 'release', queueName: $queueName, keys: $this->jobKeys($queueName), arguments: [
+            $envelope->id->value, $envelope->leaseReceipt ?? '', 'release',
+        ]);
     }
 
     /** @psalm-suppress PropertyNotSetInConstructor virtual: computed by its get hook, nothing is stored */
@@ -851,13 +918,14 @@ final class RedisDriver implements QueueDriver
             $envelope->batchId === null ? '' : ($operation === 'acknowledge' ? 'completed' : 'failed'),
             (string) $this->batchTtlSeconds,
             $deadLetter,
+            $envelope->leaseReceipt ?? '',
         ]);
     }
 
     /**
      * Run the operation's script; ARGV[1] is the job ID for acknowledge.
      *
-     * @param 'acknowledge'|'fail'|'remove'|'move'|'retryFailed' $operation
+     * @param 'acknowledge'|'fail'|'remove'|'move'|'retryFailed'|'renew'|'release' $operation
      * @param list<string> $keys
      * @param list<string> $arguments
      */
@@ -872,7 +940,10 @@ final class RedisDriver implements QueueDriver
                 default => OperationFailedException::onQueue(operation: $operation, queueName: $queueName, previous: $exception),
             };
         }
-        $error = $reply === null ? $this->redis->getLastError() : null;
+        if ($reply === -1) {
+            throw ScriptFailedException::errorReply(operation: $operation, queueName: $queueName, redisError: 'STALE_LEASE');
+        }
+        $error = $reply === null ? $this->consumeError() : null;
         if ($error !== null) {
             $this->redis->clearLastError();
 

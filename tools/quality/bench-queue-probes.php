@@ -32,12 +32,23 @@ probe('expiredOwnership', function (string $p) {
         check($e !== null && $e->id->value === $old[$k]->id->value && $e->attempts === 1, 'new lease');
     }
     $before = $b->status()->processing;
-    $a->driver->acknowledge('default', $old[0]);
+    $stale = [];
+    foreach (['acknowledge', 'renew', 'release', 'push', 'fail'] as $method) {
+        try {
+            if ($method === 'fail') {
+                $a->driver->fail('default', $old[1], 'late fail');
+            } else {
+                $a->driver->$method('default', $old[0]);
+            }
+        } catch (KaririCode\Queue\Exception\DriverFailureException $failure) {
+            $stale[$method] = $failure->redisError ?? 'unexpected error';
+        }
+    }
+    check(count($stale) === 5 && array_unique(array_values($stale)) === ['STALE_LEASE'], 'stale owner not fenced');
     $after = $b->status()->processing;
-    $a->driver->fail('default', $old[1], 'late fail');
     $b->driver->fail('default', $new[1], 'new owner fail');
     $b->driver->acknowledge('default', $new[0]);
-    return ['beforeOldAck' => $before, 'afterOldAck' => $after, 'dlq' => $b->status()->failed,
+    return ['rejected' => $stale, 'beforeOldAck' => $before, 'afterOldAck' => $after, 'dlq' => $b->status()->failed,
         'sameId' => count(array_unique(array_map(fn($e) => $e->id->value, $b->driver->failed('default')))),
         'batch' => $b->batch($batch->id)];
 });
@@ -64,7 +75,7 @@ probe('ackFailure', function (string $p) {
         public bool $inject = true;
         public function eval(string $script, array $args = [], int $num_keys = 0): mixed
         {
-            if ($this->inject && $num_keys === 7 && end($args) === '') {
+            if ($this->inject && $num_keys === 7 && ($args[$num_keys + 3] ?? null) === '') {
                 $this->inject = false;
                 throw new RedisException('fixture: ACK unavailable');
             }

@@ -12,6 +12,8 @@ use KaririCode\Queue\Enum\JobPriority;
 use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Exception\DriverFailureException;
 use KaririCode\Queue\Exception\MalformedPayloadException;
+use KaririCode\Queue\Exception\ScriptFailedException;
+use KaririCode\Queue\Exception\TransactionFailedException;
 use KaririCode\Queue\Tests\Fixture\ManualClock;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -67,7 +69,7 @@ final class RedisDriverTest extends TestCase
 
         foreach (['normal-1' => JobPriority::Normal, 'critical' => JobPriority::Critical, 'normal-2' => JobPriority::Normal, 'low' => JobPriority::Low] as $payload => $priority) {
             $driver->push('q', $this->envelope($payload, $priority));
-            $this->clock->advance(0.002);
+            usleep(2_000);
         }
 
         self::assertSame(['critical', 'normal-1', 'normal-2', 'low'], $this->drain($driver));
@@ -82,7 +84,7 @@ final class RedisDriverTest extends TestCase
         self::assertNull($driver->pop('q'));
         self::assertSame(1, $driver->size('q'));
 
-        $this->clock->advance(1.1);
+        usleep(1_060_000);
         self::assertSame('later', self::payload($driver->pop('q')));
     }
 
@@ -97,7 +99,7 @@ final class RedisDriverTest extends TestCase
         $none = $driver->pop('q');
         self::assertNull($none, 'a reserved job must not be handed out twice');
 
-        $this->clock->advance(1.1);
+        usleep(1_060_000);
         $again = $driver->pop('q');
 
         self::assertSame($first->id->value, $again?->id->value);
@@ -113,7 +115,7 @@ final class RedisDriverTest extends TestCase
         self::assertNotNull($job);
 
         $driver->acknowledge('q', $job);
-        $this->clock->advance(1.1);
+        usleep(1_060_000);
 
         self::assertNull($driver->pop('q'));
         self::assertSame([], $this->redis->keys($this->prefix . '*'));
@@ -131,8 +133,14 @@ final class RedisDriverTest extends TestCase
         $retry = $driver->pop('q');
         self::assertSame($job->id->value, $retry?->id->value);
 
-        $driver->acknowledge('q', $job);
-        $this->clock->advance(1.1);
+        try {
+            $driver->acknowledge('q', $job);
+            self::fail('earlier delivery must be fenced');
+        } catch (ScriptFailedException $failure) {
+            self::assertSame('STALE_LEASE', $failure->redisError);
+        }
+        $driver->acknowledge('q', $retry);
+        usleep(1_060_000);
         self::assertNull($driver->pop('q'), 'the first reservation must not resurface');
     }
 
@@ -143,7 +151,7 @@ final class RedisDriverTest extends TestCase
         $driver->push('q', $this->envelope('poison-pill', maxRetries: 0));
         self::assertNotNull($driver->pop('q'));
 
-        $this->clock->advance(1.1);
+        usleep(1_060_000);
 
         self::assertNull($driver->pop('q'));
         $failed = $driver->failed('q');
@@ -227,7 +235,7 @@ final class RedisDriverTest extends TestCase
             $driver->push('q', $this->envelope("job-{$i}", delay: $i % 2));
         }
 
-        $this->clock->advance(1.1); // half of the jobs go through delayed promotion
+        usleep(1_060_000); // half of the jobs go through delayed promotion
         $children = [];
 
         for ($worker = 0; $worker < 4; ++$worker) {
@@ -256,7 +264,7 @@ final class RedisDriverTest extends TestCase
         $driver = $this->driver(leaseSeconds: 30);
         $envelope = $this->envelope('work');
         $id = $envelope->id->value;
-        $now = (int) $this->clock->now()->format('U') * 1000 + (int) $this->clock->now()->format('v');
+        $now = $this->serverMs();
 
         $driver->push('q', $envelope);
         self::assertNotFalse($this->score('ready', $id));
@@ -264,14 +272,16 @@ final class RedisDriverTest extends TestCase
 
         $driver->push('q', $envelope->withDelay(10));
         self::assertFalse($this->score('ready', $id), 'a delayed push leaves the ready set');
-        self::assertSame((float) ($now + 10_000), $this->score('delayed', $id));
+        self::assertGreaterThanOrEqual($now + 10_000, $this->score('delayed', $id));
+        self::assertLessThanOrEqual($this->serverMs() + 10_000, $this->score('delayed', $id));
 
         $driver->push('q', $envelope);
         self::assertFalse($this->score('delayed', $id), 'a push without delay leaves the delayed set');
 
         $reserved = $driver->pop('q');
         self::assertNotNull($reserved);
-        self::assertSame((float) ($now + 30_000), $this->score('reserved', $id), 'the lease, in milliseconds');
+        self::assertGreaterThanOrEqual($now + 30_000, $this->score('reserved', $id));
+        self::assertLessThanOrEqual($this->serverMs() + 30_000, $this->score('reserved', $id));
         self::assertSame('1', $this->redis->hGet($this->prefix . '{q}:deliveries', $id));
 
         $driver->push('q', $reserved->withAttemptIncremented());
@@ -297,13 +307,13 @@ final class RedisDriverTest extends TestCase
         $driver->push('q', $envelope);
         $first = $driver->pop('q');
         self::assertNotNull($first);
-        $this->clock->advance(1.1);
+        usleep(1_060_000);
 
         $second = $driver->pop('q');
         self::assertNotNull($second);
         self::assertSame([1, 'flaky'], [$second->attempts, self::payload($second)], 'the crashed delivery spent the one retry allowed');
 
-        $this->clock->advance(1.1);
+        usleep(1_060_000);
         self::assertNull($driver->pop('q'));
         self::assertCount(1, $driver->failed('q'));
         self::assertFalse($this->score('reserved', $envelope->id->value));
@@ -319,9 +329,57 @@ final class RedisDriverTest extends TestCase
         self::assertTrue($driver->move($envelope->id->value, 'q', 'other'));
 
         self::assertSame('moved', self::payload($driver->pop('other')));
-        $this->clock->advance(1.1); // the worker died: the lease expires
+        usleep(1_060_000); // the worker died: the lease expires
 
         self::assertSame('moved', self::payload($driver->pop('other')), 'requeued with the score it was moved with');
+    }
+
+    private function serverMs(): int
+    {
+        $time = $this->redis->time();
+        self::assertIsArray($time);
+        return 1000 * (int) $time[0] + intdiv((int) $time[1], 1000);
+    }
+
+    #[Test]
+    public function expiredOwnerCannotSettleReleaseRetryOrExtendANewerReservation(): void
+    {
+        $driver = $this->driver(1);
+        $job = $this->envelope('owned');
+        $driver->push('q', $job);
+        $first = $driver->pop('q');
+        self::assertNotNull($first);
+        $this->clock->advance(3600);
+        self::assertNull($this->driver(1)->pop('q'), 'client skew cannot expire the server lease');
+        $this->redis->zAdd($this->prefix . '{q}:reserved', 0, $job->id->value);
+        $this->assertStale(static fn() => $driver->renew('q', $first));
+        $next = $driver->pop('q');
+        self::assertNotNull($next);
+        self::assertNotSame($next->leaseReceipt, $first->leaseReceipt);
+        $this->assertStale(static fn() => $driver->release('q', $first));
+        $this->assertStale(static fn() => $driver->renew('q', $first));
+        $this->assertStale(static fn() => $driver->fail('q', $first, 'late'));
+        $this->assertStale(static fn() => $driver->push('q', $first));
+        $this->assertStale(static fn() => $driver->push('q', $job));
+        $this->assertStale(static fn() => $driver->acknowledge('q', $first));
+        self::assertSame(1, $driver->status('q')->processing);
+        $driver->renew('q', $next);
+        $driver->release('q', $next);
+        $current = $driver->pop('q');
+        self::assertNotNull($current);
+        $driver->fail('q', $current, 'terminal');
+        self::assertCount(1, $driver->failed('q'));
+        self::assertNull($driver->failed('q')[0]->leaseReceipt);
+    }
+
+    private function assertStale(\Closure $call): void
+    {
+        try {
+            $call();
+            self::fail('stale receipt accepted');
+        } catch (ScriptFailedException|TransactionFailedException $failure) {
+            self::assertSame('STALE_LEASE', $failure->redisError);
+        }
     }
 
     private function consumeInChild(): never

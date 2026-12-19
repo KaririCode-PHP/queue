@@ -69,9 +69,33 @@ final readonly class JobEnvelope
         public array $stamps = [],
         /** @var array<string, string> Headers that carry the dispatching context, such as the trace (ADR-016) */
         public array $context = [],
+        /** Opaque delivery identity. Never persist this with the job. */
+        public ?string $leaseReceipt = null,
     ) {}
 
     // ── Immutable Transformers ───────────────────────────────────────────
+
+    public function withLeaseReceipt(?string $receipt): self
+    {
+        return new self(
+            job: $this->job,
+            id: $this->id,
+            priority: $this->priority,
+            status: $this->status,
+            attempts: $this->attempts,
+            maxRetries: $this->maxRetries,
+            delaySeconds: $this->delaySeconds,
+            queueName: $this->queueName,
+            batchId: $this->batchId,
+            createdAt: $this->createdAt,
+            processedAt: $this->processedAt,
+            failedAt: $this->failedAt,
+            failReason: $this->failReason,
+            stamps: $this->stamps,
+            context: $this->context,
+            leaseReceipt: $receipt,
+        );
+    }
 
     public function withStatus(JobStatus $status): self
     {
@@ -91,6 +115,7 @@ final readonly class JobEnvelope
             failReason: $this->failReason,
             stamps: $this->stamps,
             context: $this->context,
+            leaseReceipt: $this->leaseReceipt ?? null,
         );
     }
 
@@ -111,6 +136,7 @@ final readonly class JobEnvelope
             batchId: $this->batchId,
             stamps: $this->stamps,
             context: $this->context,
+            leaseReceipt: $this->leaseReceipt ?? null,
         );
     }
 
@@ -132,6 +158,7 @@ final readonly class JobEnvelope
             failReason: $this->failReason,
             stamps: $this->stamps,
             context: $this->context,
+            leaseReceipt: $this->leaseReceipt ?? null,
         );
     }
 
@@ -153,6 +180,7 @@ final readonly class JobEnvelope
             failReason: $this->failReason,
             stamps: $this->stamps,
             context: $this->context,
+            leaseReceipt: $this->leaseReceipt ?? null,
         );
     }
 
@@ -174,6 +202,7 @@ final readonly class JobEnvelope
             failReason: $reason,
             stamps: $this->stamps,
             context: $this->context,
+            leaseReceipt: $this->leaseReceipt ?? null,
         );
     }
 
@@ -195,6 +224,7 @@ final readonly class JobEnvelope
             failReason: $this->failReason,
             stamps: $this->stamps,
             context: $this->context,
+            leaseReceipt: $this->leaseReceipt ?? null,
         );
     }
 
@@ -216,6 +246,7 @@ final readonly class JobEnvelope
             failReason: $this->failReason,
             stamps: $this->stamps,
             context: $this->context,
+            leaseReceipt: $this->leaseReceipt ?? null,
         );
     }
 
@@ -237,6 +268,7 @@ final readonly class JobEnvelope
             failReason: $this->failReason,
             stamps: [...$this->stamps, $key => $value],
             context: $this->context,
+            leaseReceipt: $this->leaseReceipt ?? null,
         );
     }
 
@@ -258,6 +290,7 @@ final readonly class JobEnvelope
             failReason: $this->failReason,
             stamps: $this->stamps,
             context: $this->context,
+            leaseReceipt: $this->leaseReceipt ?? null,
         );
     }
 

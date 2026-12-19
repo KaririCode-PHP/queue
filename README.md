@@ -301,7 +301,8 @@ one Redis Cluster slot. Pop is one Lua script that reserves the next job
 with a lease (`leaseSeconds`, 300 by default); a job whose lease expires is
 delivered again, and each such redelivery spends an attempt, so a job that
 keeps killing its worker ends up dead-lettered. Keep `leaseSeconds` above
-the longest blocking interval. Redis TIME governs lease expiry. A payload that does not
+the longest job runtime unless heartbeat is enabled. With heartbeat, allow
+for the longest gap between renewals. Redis TIME governs lease expiry. A payload that does not
 decode is moved to a `poison` list. `MemoryDriver` keeps jobs in the
 process: tests and single-process tools.
 
@@ -430,7 +431,7 @@ messages start with `[QU_<code>]`.
 | 4014 | `OperationFailedException` | Runtime | `onQueue()`: a count, flush, inspection, move or batch |
 | 4015 | `ScriptFailedException` | Runtime | `errorReply()`: a Lua script Redis rejected |
 | 4016 | `InconsistentBatchException` | Runtime | `countsDoNotAddUp()` |
-| 4017 | `TransactionFailedException` | Runtime | `aborted()`: a transaction Redis aborted |
+| 4017 | `TransactionFailedException` | Runtime | `aborted()` for a missing EXEC result, `partial()` for a failed command |
 | 4020 | `HandlerNotFoundException` | Configuration | `forJobClass()` |
 | 4023 | `PermanentFailureException` | Configuration | `ofJob()`: a failure no retry helps |
 | 4024 | `InvalidIdentifierException` | Validation | `notUuid()` |
@@ -486,7 +487,7 @@ This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and ASVS
 
 ## Compatibility
 
-The 80 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 2 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
+The 81 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 2 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
 
 ## Development
 

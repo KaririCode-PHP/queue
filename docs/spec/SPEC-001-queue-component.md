@@ -19,8 +19,9 @@ run, and three workers poll: one job at a time, several in fibers, or on an
 event loop. Delivery on Redis is at least once. Failed jobs are retried with
 a backoff, and jobs that cannot succeed go to a dead-letter queue.
 
-The package holds no static state. Time comes from the driver's PSR-20
-clock, durations from `hrtime()`, randomness from `Random\Randomizer`.
+The package holds no static state. Envelope timestamps come from the driver's
+PSR-20 clock. Redis TIME controls Redis scheduling and lease expiry. Local
+durations use `hrtime()`. Each Redis reservation uses 16 bytes from `Random\Randomizer`.
 
 ## 2. Types
 
@@ -52,7 +53,7 @@ clock, durations from `hrtime()`, randomness from `Random\Randomizer`.
 | `Core\Driver` | `MemoryDriver` | Jobs in process memory (§7.2) |
 | `Core\Driver` | `NullDriver` | Accepts and counts pushes, keeps nothing (§7.2) |
 | `Core\Driver` | `RedisDriver` | Lease-based at-least-once delivery on ext-redis (§7.3) |
-| `Core\Driver` | `RedisDriverOptions` | Key prefix, lease, batch lifetime |
+| `Core\Driver` | `RedisDriverOptions` | Key prefix, lease, batch lifetime, optional heartbeat |
 | `Core\Middleware` | `TimeoutMiddleware`, `RetryMiddleware`, `DeduplicationMiddleware`, `LoggingMiddleware` | §6 |
 | `Core\Serializer` | `JsonJobSerializer`, `PhpJobSerializer`, `SignedJobSerializer`, `UnserializeGuard` | §8 |
 | `Core\Worker` | `QueueWorker`, `FiberQueueWorker` | §9.2, §9.3 |
@@ -102,6 +103,7 @@ closures, resources or connections.
 | `processedAt`, `failedAt`, `failReason` | Its history | null |
 | `stamps` | `array<string, mixed>` for middleware (`timeout`, `dedup_key`) | `[]` |
 | `context` | `array<string, string>` headers (§10) | `[]` |
+| `leaseReceipt` | Opaque reservation identity, cleared before Redis serialization | null |
 
 `canRetry()` is true for a `Failed` envelope whose `attempts` is at most
 `maxRetries`: a job runs at most `maxRetries + 1` times.
@@ -164,8 +166,9 @@ follows:
    `UnprocessableJobException` 4020.
 4. On success the driver acknowledges the job and `processEnvelope()`
    returns `JobResult::success()` only after a confirmed ACK.
-5. On a throwable it returns `JobResult::failure()` and handles the failure
-   (§5.2). `processEnvelope()` never throws.
+5. A handler or middleware failure returns `JobResult::failure()` (§5.2).
+   An ACK exception after a successful handler returns `JobResult::uncertain()`
+   and MUST NOT emit the normal completion event.
 
 Workers clear the context storage after each job (§10).
 
@@ -193,8 +196,9 @@ No backend fault escapes `processNext()`:
 | the dead-letter write throws | counted | `queue.driver.dead_letter_error` |
 | a lifecycle listener throws | ignored | `queue.events.listener_error` |
 
-With `RedisDriver`, a job whose acknowledgement or dead-letter write was
-lost is still reserved and returns after its lease.
+An unconfirmed write may already have taken effect. If the Redis reservation
+remains live, the job can return after its lease expires. Consumers SHOULD
+use a transactional Inbox for non-idempotent effects.
 
 ## 6. Middleware (ADR-004)
 
@@ -271,13 +275,16 @@ nothing.
   default) and its delivery is counted. Each redelivery after an expired
   lease counts as a spent attempt; the first delivery never does. A job
   whose budget is spent that way is dead-lettered without running.
-- `push()` puts the job in exactly one of `ready` and `delayed`, ends any
-  reservation of the same id and resets its delivery count.
-- `push()`, `pushBatch()`, `flush()`, `size()`, `status()` and the
-  quarantine run in one `MULTI`/`EXEC` each. Payloads are encoded before
-  `MULTI`; a local failure while queuing commands triggers DISCARD. An individual failure during EXEC or an
-  `EXEC` without replies throws `DriverFailureException` 4017 with the
-  reason Redis gave, which is then cleared.
+- A retry through `push()` MUST present the current unexpired receipt.
+  A successful push indexes the job in exactly one of `ready` and `delayed`
+  and resets its delivery count.
+- `push()` and `pushBatch()` encode all payloads before MULTI. One Lua
+  command validates key types, batch totals and ownership before writing.
+  `flush()`, `size()` and `status()` also use MULTI/EXEC. A local error while
+  queueing commands triggers DISCARD. A failed EXEC reply raises 4017.
+  Redis cannot roll back earlier writes on execution errors. Use
+  `reconcile()` to scan both directions between payloads and indices.
+- Quarantine, release and renewal verify the receipt and deadline in Lua.
 - `acknowledge()`, `fail()`, `remove()`, `move()` and `retryFailed()` are
   Lua scripts; a script Redis rejects throws 4015.
 - A payload that does not decode moves to `poison`, and `pop()` throws 4011
@@ -353,6 +360,7 @@ plus `+rate-limited`.
 | `workerBackoffMultiplier` | 1.5 | ≥ 1 |
 | `workerConcurrency` | 4 | ≥ 1 |
 | `workerDrainTimeoutSeconds` | 30.0 | ≥ 0 |
+| `multiTenant` | false | strict FiberContext validation when true |
 
 All workers poll the same way: after a job they poll again at once; while
 the queue is empty they wait `workerMinSleepMs`, multiplied by
@@ -443,6 +451,7 @@ Through async-primitives' `MetricsCollector`, latencies in milliseconds:
 | `queue.dispatch.duration`, `queue.job.duration` | latency | `JobQueue` |
 | `queue.job.completed`, `queue.job.failed`, `queue.job.retried`, `queue.job.dead_letter`, `queue.job.permanent_failure` | counter | `JobQueue` |
 | `queue.driver.pop_error`, `queue.driver.ack_error`, `queue.driver.push_error`, `queue.driver.dead_letter_error`, `queue.events.listener_error` | counter | `JobQueue` |
+| `queue.job.handler_succeeded`, `queue.job.ack_confirmed`, `queue.job.ack_uncertain` | counter | `JobQueue` |
 | `queue.job.timeout_overrun` | counter | `TimeoutMiddleware` |
 | `queue.job.deduplicated` | counter | `DeduplicationMiddleware` |
 | `queue.rate_limited` | counter | `RateLimitedDriver` |

@@ -35,7 +35,7 @@ use Psr\Clock\ClockInterface;
  *   {prefix}{queue}:ready       ZSET  id, score = -priority·10¹³ + enqueuedAtMs
  *   {prefix}{queue}:delayed     ZSET  id, score = availableAtMs
  *   {prefix}{queue}:reserved    ZSET  id, score = leaseExpiresAtMs
- *   {prefix}{queue}:deliveries  HASH  id → reservations since the last push
+ *   {prefix}{queue}:deliveries  HASH  id → reservations since the last push, @id → receipt
  *   {prefix}{queue}:failed      LIST  dead-lettered envelopes
  *   {prefix}{queue}:poison      LIST  payloads that could not be decoded
  *   {prefix}{queue}:batch:{id}  HASH  total, completed, failed, cancelled; expires after batchTtlSeconds
@@ -51,12 +51,11 @@ use Psr\Clock\ClockInterface;
  * attempt. A job that exhausts its retry budget this way is
  * dead-lettered without running again.
  *
- * Transactions: push(), pushBatch(), flush(), size(), status() and the
- * quarantine of a poison payload each run in one MULTI/EXEC. Payloads are
- * encoded before MULTI; a command that fails inside it discards the
- * transaction, so the connection is never left in MULTI, and an EXEC that
- * Redis aborted is reported (DriverFailureException 4017), never taken for
- * success.
+ * push(), pushBatch(), flush(), size() and status() use MULTI/EXEC.
+ * The push script validates the entire input before writing. Local errors
+ * during command queueing trigger DISCARD. Each EXEC reply is checked
+ * because a runtime command error cannot roll back earlier writes.
+ * Quarantine checks the current lease in a separate Lua script.
  *
  * Ordering: higher priority first, then FIFO by enqueue time. Jobs enqueued
  * in the same millisecond tie, and Redis breaks the tie by job ID; JobQueue
@@ -423,7 +422,7 @@ final class RedisDriver implements QueueDriver, LeaseHeartbeat
     }
 
     /**
-     * Atomic (MULTI/EXEC): either every envelope is enqueued or none is.
+     * Validate all envelopes before writing them in a single Lua command.
      */
     #[\Override]
     public function pushBatch(string $queueName, array $envelopes): void

@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.1.0] — 2026-12-18
+
 ### Added
 
 - `queue:work`, a command of kariricode/console that runs the worker until
@@ -262,5 +264,6 @@ Delivered as tarballs and never published:
   properties; workers gained `Stoppable` and `ObservableWorker`; the
   dependency on kariricode/async-helper became kariricode/async-primitives.
 
-[Unreleased]: https://github.com/KaririCode-PHP/queue/compare/v4.0.0...HEAD
+[Unreleased]: https://github.com/KaririCode-PHP/queue/compare/v6.1.0...HEAD
+[6.1.0]: https://github.com/KaririCode-PHP/queue/compare/v6.0.0...v6.1.0
 [4.0.0]: https://github.com/KaririCode-PHP/queue/releases/tag/v4.0.0

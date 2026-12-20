@@ -10,6 +10,7 @@ use KaririCode\Queue\Contract\LeaseHeartbeat;
 use KaririCode\Queue\Contract\QueueDriver;
 use KaririCode\Queue\Core\BatchProgress;
 use KaririCode\Queue\Core\JobEnvelope;
+use KaririCode\Queue\Core\QueueMetrics;
 use KaririCode\Queue\Core\QueueStatus;
 use KaririCode\Queue\Enum\DriverCapability;
 use Psr\Clock\ClockInterface;
@@ -96,7 +97,7 @@ final class RateLimitedDriver implements QueueDriver, LeaseHeartbeat
         $decision = $this->limiter->attempt($this->keyPrefix . $queueName);
 
         if (!$decision->allowed) {
-            $this->metrics?->increment('queue.rate_limited');
+            QueueMetrics::wrap($this->metrics)?->increment('queue.rate_limited');
 
             return null;
         }

@@ -11,6 +11,8 @@ follows [Semantic Versioning](https://semver.org/).
 - JobQueue now attempts the ACK before reporting handler success. Metric
   collector exceptions no longer interrupt dispatch, retries or settlement,
   or mask an uncertain ACK.
+- Worker lifecycle, timeout, deduplication and rate-limit decisions survive
+  metrics collector exceptions.
 
 ## [6.1.0] — 2026-12-18
 

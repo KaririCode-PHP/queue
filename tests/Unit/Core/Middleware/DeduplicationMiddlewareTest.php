@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Unit\Core\Middleware;
 
+use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
 use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobIdentifier;
@@ -19,6 +20,22 @@ use PHPUnit\Framework\TestCase;
 final class DeduplicationMiddlewareTest extends TestCase
 {
     use ReadsMetrics;
+
+    #[Test]
+    public function collectorFailurePreservesTheDeduplicationDecision(): void
+    {
+        $metrics = $this->createMock(MetricsCollector::class);
+        $metrics->expects(self::once())->method('increment')->with('queue.job.deduplicated')->willThrowException(new \RuntimeException());
+        $middleware = new DeduplicationMiddleware(metrics: $metrics);
+        $envelope = $this->envelope();
+        $calls = 0;
+        $job = static function () use (&$calls): void {
+            ++$calls;
+        };
+        $middleware->process($envelope, $job);
+        $middleware->process($envelope, $job);
+        self::assertSame(1, $calls);
+    }
 
     #[Test]
     public function failedAttemptDoesNotBlockTheRetryOfTheSameJob(): void

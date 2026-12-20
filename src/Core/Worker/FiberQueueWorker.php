@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Core\Worker;
 
-use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
 use KaririCode\Queue\Contract\LeaseHeartbeat;
 use KaririCode\Queue\Contract\Worker;
 use KaririCode\Queue\Core\JobQueue;
+use KaririCode\Queue\Core\QueueMetrics;
 use KaririCode\Queue\Exception\PermanentFailureException;
 use KaririCode\Queue\Exception\WorkerMisuseException;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
@@ -104,7 +104,7 @@ final class FiberQueueWorker implements Worker
     private readonly float $backoffMultiplier;
     private readonly int $memoryLimitMb;
     private readonly float $drainTimeoutSeconds;
-    private readonly ?MetricsCollector $metrics;
+    private readonly ?QueueMetrics $metrics;
 
     /**
      * Queue name, concurrency, idle polling bounds, memory limit and drain
@@ -126,7 +126,7 @@ final class FiberQueueWorker implements Worker
         $this->backoffMultiplier = $config->workerBackoffMultiplier;
         $this->memoryLimitMb = $config->workerMemoryLimitMb;
         $this->drainTimeoutSeconds = $config->workerDrainTimeoutSeconds;
-        $this->metrics = $telemetry?->metrics;
+        $this->metrics = QueueMetrics::wrap($telemetry?->metrics);
         $this->workerId = 'fiber-worker-' . bin2hex((new Randomizer())->getBytes(4));
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Unit\Core\Middleware;
 
+use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
 use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
 use KaririCode\AsyncPrimitives\Exception\TimeoutException;
 use KaririCode\Queue\Core\JobEnvelope;
@@ -54,6 +55,24 @@ final class TimeoutMiddlewareTest extends TestCase
         self::assertSame($handlerBefore, pcntl_signal_get_handler(\SIGALRM));
         self::assertSame($asyncBefore, pcntl_async_signals());
         self::assertSame(0, pcntl_alarm(0), 'no alarm may be left pending');
+    }
+
+    #[Test]
+    public function collectorFailureAfterAnOverrunCannotFailACompletedJob(): void
+    {
+        $metrics = $this->createMock(MetricsCollector::class);
+        $metrics->expects(self::once())->method('increment')->with('queue.job.timeout_overrun')->willThrowException(new \RuntimeException());
+        $middleware = new TimeoutMiddleware(timeoutSeconds: 0.01, metrics: $metrics);
+        $calls = 0;
+        $fiber = new \Fiber(function () use ($middleware, &$calls): void {
+            $middleware->process($this->envelope(), static function () use (&$calls): void {
+                usleep(20_000);
+                ++$calls;
+            });
+        });
+        $fiber->start();
+        self::assertTrue($fiber->isTerminated());
+        self::assertSame(1, $calls);
     }
 
     #[Test]

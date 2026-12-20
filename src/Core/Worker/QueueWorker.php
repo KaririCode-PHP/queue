@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Core\Worker;
 
-use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
 use KaririCode\Queue\Contract\Worker;
 use KaririCode\Queue\Contract\WorkerEventHandler;
 use KaririCode\Queue\Core\JobQueue;
+use KaririCode\Queue\Core\QueueMetrics;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 use Random\Randomizer;
@@ -66,7 +66,7 @@ final class QueueWorker implements Worker
     private readonly float $backoffMultiplier;
     private readonly int $memoryLimitMb;
     private readonly ?WorkerEventHandler $eventHandler;
-    private readonly ?MetricsCollector $metrics;
+    private readonly ?QueueMetrics $metrics;
 
     /**
      * Queue name, polling bounds, backoff multiplier and memory limit come from
@@ -84,7 +84,7 @@ final class QueueWorker implements Worker
         $this->backoffMultiplier = $config->workerBackoffMultiplier;
         $this->memoryLimitMb = $config->workerMemoryLimitMb;
         $this->eventHandler = $telemetry?->events;
-        $this->metrics = $telemetry?->metrics;
+        $this->metrics = QueueMetrics::wrap($telemetry?->metrics);
         $this->workerId = 'worker-' . bin2hex((new Randomizer())->getBytes(4));
     }
 

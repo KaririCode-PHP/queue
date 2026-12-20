@@ -29,6 +29,26 @@ final class WorkerContextCleanupTest extends TestCase
     #[Test]
     #[TestWith([false])]
     #[TestWith([true])]
+    public function collectorFailureDoesNotPreventStartOrShutdown(bool $fiber): void
+    {
+        $metrics = $this->createMock(MetricsCollector::class);
+        $metrics->expects(self::exactly(2))->method('increment')->willThrowException(new \RuntimeException('counter offline'));
+        $metrics->expects(self::once())->method('gauge')->willThrowException(new \RuntimeException('gauge offline'));
+        $telemetry = new QueueTelemetry(metrics: $metrics);
+        $driver = new FaultyDriver();
+        $queue = new JobQueue($driver);
+        $queue->registerHandler(SampleJob::class, new ScriptedHandler());
+        $queue->dispatch(new SampleJob());
+        $worker = $fiber ? new FiberQueueWorker($queue, telemetry: $telemetry) : new QueueWorker($queue, telemetry: $telemetry);
+        $worker->run(maxJobs: 1);
+        self::assertFalse($worker->isRunning());
+        self::assertSame(1, $worker->processedCount);
+        self::assertCount(1, $driver->acknowledged);
+    }
+
+    #[Test]
+    #[TestWith([false])]
+    #[TestWith([true])]
     public function telemetryFailureAfterTheHandlerCannotRetainJobState(bool $fiber): void
     {
         $driver = new FaultyDriver();

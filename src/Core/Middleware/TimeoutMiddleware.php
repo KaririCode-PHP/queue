@@ -10,6 +10,7 @@ use KaririCode\AsyncPrimitives\Core\Timeout\TimeoutExecutor;
 use KaririCode\AsyncPrimitives\Exception\TimeoutException;
 use KaririCode\Queue\Contract\JobMiddleware;
 use KaririCode\Queue\Core\JobEnvelope;
+use KaririCode\Queue\Core\QueueMetrics;
 
 /**
  * Per-job wall-clock timeout.
@@ -92,7 +93,7 @@ final class TimeoutMiddleware implements JobMiddleware
                 throw $exception; // interrupted, or thrown by the job: the job did not finish
             }
 
-            $this->metrics?->increment('queue.job.timeout_overrun');
+            QueueMetrics::wrap($this->metrics)?->increment('queue.job.timeout_overrun');
         }
     }
 }

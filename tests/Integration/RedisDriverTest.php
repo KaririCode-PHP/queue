@@ -66,6 +66,44 @@ final class RedisDriverTest extends TestCase
     }
 
     #[Test]
+    public function longDelayAndLeaseUseServerMillisecondsThroughoutDelivery(): void
+    {
+        // A long interval exposes unit conversion drift without sleeping for a deadline.
+        $driver = $this->driver(leaseSeconds: 3600);
+        $job = $this->envelope('delayed', delay: 7200);
+        $id = $job->id->value;
+        $before = $this->serverMs();
+        $driver->push('q', $job);
+        $this->assertDeadline('delayed', $id, $before, 7_200_000);
+        self::assertNull($this->driver()->pop('q'));
+
+        $this->makeDue('q', 'delayed');
+        $before = $this->serverMs();
+        $delivery = $driver->pop('q');
+        self::assertNotNull($delivery);
+        self::assertSame($id, $delivery->id->value);
+        $this->assertDeadline('reserved', $id, $before, 3_600_000);
+
+        // Shorten a still-live reservation so that a no-op renewal cannot pass.
+        $this->redis->zAdd($this->prefix . '{q}:reserved', $this->serverMs() + 60_000, $id);
+        $before = $this->serverMs();
+        $driver->renew('q', $delivery);
+        $this->assertDeadline('reserved', $id, $before, 3_600_000);
+        $driver->acknowledge('q', $delivery);
+        self::assertFalse($this->score('reserved', $id));
+        self::assertNull($driver->find('q', $id));
+    }
+
+    private function assertDeadline(string $set, string $id, int $before, int $durationMs): void
+    {
+        $after = $this->serverMs();
+        $score = $this->score($set, $id);
+        self::assertIsFloat($score);
+        self::assertGreaterThanOrEqual($before + $durationMs, $score);
+        self::assertLessThanOrEqual($after + $durationMs, $score);
+    }
+
+    #[Test]
     public function heartbeatRearmsAndRenewalUsesTheConfiguredServerDeadline(): void
     {
         $driver = new RedisDriver($this->redis, options: new RedisDriverOptions(prefix: $this->prefix, leaseSeconds: 1, heartbeat: true));

@@ -28,6 +28,9 @@ final class ScriptedRedis extends \Redis
     /** @var array<array-key, mixed>|null */
     public ?array $execReply = null;
 
+    /** @var list<string> Argument types only, never payloads or receipts. */
+    public array $nonStringArgumentTypes = [];
+
     public int $discards = 0;
 
     /** @return \Redis|array<array-key, mixed>|false */
@@ -53,6 +56,11 @@ final class ScriptedRedis extends \Redis
     #[\Override]
     public function eval(string $script, array $args = [], int $num_keys = 0): mixed
     {
+        foreach ($args as $argument) {
+            if (!\is_string($argument)) {
+                $this->nonStringArgumentTypes[] = get_debug_type($argument);
+            }
+        }
         if ($this->evalReply !== null) {
             return $this->evalReply;
         }

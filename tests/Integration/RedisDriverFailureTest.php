@@ -73,6 +73,58 @@ final class RedisDriverFailureTest extends TestCase
     }
 
     #[Test]
+    public function aBrokenReadyIndexIsNotAnEmptyQueue(): void
+    {
+        $driver = $this->driver();
+        $key = $this->prefix . '{q}:ready';
+        $this->redis->set($key, 'wrong type');
+        try {
+            $driver->pop('q');
+            self::fail('pop must surface the script error');
+        } catch (ScriptFailedException $error) {
+            self::assertSame('pop', $error->operation);
+            self::assertSame('q', $error->queueName);
+            self::assertStringContainsString('WRONGTYPE', $error->redisError);
+        }
+        self::assertNull($this->redis->getLastError());
+        $this->redis->del($key);
+        self::assertNull($driver->pop('q'));
+    }
+
+    #[Test]
+    public function luaArgumentsAreStringsBeforeAnyClientCoercion(): void
+    {
+        $driver = $this->driver();
+        $later = self::envelope()->withDelay(3600);
+        $driver->pushBatch('q', [$later, self::envelope()]);
+        self::assertSame([], $driver->reconcile('q')['ids']);
+        self::assertTrue($driver->remove('q', $later->id->value));
+        $first = $driver->pop('q');
+        self::assertNotNull($first);
+        $driver->renew('q', $first);
+        $driver->fail('q', $first, 'terminal');
+        self::assertTrue($driver->retryFailed('q', $first->id->value));
+        $second = $driver->pop('q');
+        self::assertNotNull($second);
+        self::assertNotSame($first->leaseReceipt, $second->leaseReceipt);
+        $driver->acknowledge('q', $second);
+        self::assertSame([], $this->redis->nonStringArgumentTypes);
+    }
+
+    #[Test]
+    public function malformedScriptRepliesCannotConfirmRemovalOrInventOrphanIds(): void
+    {
+        $driver = $this->driver();
+        $job = self::envelope();
+        $driver->push('q', $job);
+        $this->redis->evalReply = [1];
+        self::assertFalse($driver->remove('q', $job->id->value));
+        self::assertSame(1, $driver->size('q'));
+        $this->redis->evalReply = ['42', false, 'a', 1, 'b'];
+        self::assertSame(['cursor' => '42', 'ids' => ['a', 'b']], $driver->reconcile('q'));
+    }
+
+    #[Test]
     public function reconciliationRejectsANonNumericCursorBeforeIssuingAnyCommand(): void
     {
         $this->expectException(InvalidConfigurationException::class);

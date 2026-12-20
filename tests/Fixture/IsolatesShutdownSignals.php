@@ -15,7 +15,8 @@ trait IsolatesShutdownSignals
     private array $previousListeners = [];
     private bool $wasAsync = false;
 
-    #[Before]
+    // Capture before the progress alarm enables asynchronous signal delivery.
+    #[Before(10)]
     protected function saveShutdownListeners(): void
     {
         if (!\function_exists('pcntl_signal_get_handler')) {
@@ -27,7 +28,7 @@ trait IsolatesShutdownSignals
         }
     }
 
-    #[After]
+    #[After(-10)]
     protected function restoreShutdownListeners(): void
     {
         if ($this->previousListeners === []) {

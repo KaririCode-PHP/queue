@@ -37,11 +37,14 @@ final class WorkerPoolTest extends TestCase
         $manager = new JobQueue(new FaultyDriver());
         $manager->registerHandler(SampleJob::class, new ScriptedHandler(onHandle: static function () use ($pool, $loop, &$handled, &$activeAfterStop): void {
             if (++$handled === 2) {
-                $pool->stopAll();
-                $activeAfterStop = $pool->runningCount;
-                if ($activeAfterStop !== 0) {
-                    // Report the broken stop outside the handler instead of polling forever.
-                    $loop->stop();
+                try {
+                    $pool->stopAll();
+                    $activeAfterStop = $pool->runningCount;
+                } finally {
+                    // A thrown stop is caught by JobQueue. Escape the loop even in that case.
+                    if ($activeAfterStop !== 0) {
+                        $loop->stop();
+                    }
                 }
             }
         }));

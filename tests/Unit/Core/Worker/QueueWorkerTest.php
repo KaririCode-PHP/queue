@@ -62,7 +62,9 @@ final class QueueWorkerTest extends TestCase
         });
         $worker = $this->worker($manager);
 
-        $worker->run();
+        // A broken stop must be observable as a second delivery, even without pcntl.
+        // The unlimited run is exercised separately in withoutALimitTheWorkerRunsUntilStopped.
+        $worker->run(maxJobs: 2);
 
         self::assertSame(1, $handler->calls);
         self::assertSame(2, $driver->size('default'));

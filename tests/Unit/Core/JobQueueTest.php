@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Unit\Core;
 
+use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
 use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
 use KaririCode\Contract\Exception\ResourceExhausted;
 use KaririCode\Queue\Contract\JobMiddleware;
@@ -11,9 +12,11 @@ use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Core\JobResult;
 use KaririCode\Queue\Core\Middleware\RetryMiddleware;
+use KaririCode\Queue\Core\QueueMetrics;
 use KaririCode\Queue\Enum\JobPriority;
 use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Exception\DriverFailureException;
+use KaririCode\Queue\Exception\InvalidConfigurationException;
 use KaririCode\Queue\Exception\PushFailedException;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
 use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
@@ -30,6 +33,7 @@ use PHPUnit\Framework\TestCase;
 
 #[CoversClass(JobQueue::class)]
 #[CoversClass(JobResult::class)]
+#[CoversClass(QueueMetrics::class)]
 #[CoversClass(DispatchOptions::class)]
 final class JobQueueTest extends TestCase
 {
@@ -44,6 +48,102 @@ final class JobQueueTest extends TestCase
         $this->driver = new FaultyDriver();
         $this->metrics = new InMemoryMetricsCollector();
         $this->manager = new JobQueue($this->driver, telemetry: new QueueTelemetry(metrics: $this->metrics), backoff: new ZeroBackoff());
+    }
+
+    private function queueWithBrokenMetrics(): JobQueue
+    {
+        $metrics = $this->createStub(MetricsCollector::class);
+        foreach (['increment', 'recordLatency', 'gauge'] as $operation) {
+            $metrics->method($operation)->willThrowException(new \RuntimeException('collector unavailable'));
+        }
+        return new JobQueue($this->driver, telemetry: new QueueTelemetry(metrics: $metrics), backoff: new ZeroBackoff());
+    }
+
+    #[Test]
+    public function noSuccessMetricRunsBeforeTheDriverSettlesTheDelivery(): void
+    {
+        $metrics = $this->createStub(MetricsCollector::class);
+        $observations = [];
+        $observe = function (string $name) use (&$observations): void {
+            $observations[$name] = \count($this->driver->acknowledged);
+        };
+        $metrics->method('increment')->willReturnCallback($observe);
+        $metrics->method('recordLatency')->willReturnCallback($observe);
+        $queue = new JobQueue($this->driver, telemetry: new QueueTelemetry(metrics: $metrics));
+        $queue->registerHandler(SampleJob::class, new ScriptedHandler());
+        $queue->dispatch(new SampleJob());
+        self::assertTrue($queue->processNext()?->success);
+        self::assertSame(1, $observations['queue.job.handler_succeeded'] ?? null);
+        self::assertSame(1, $observations['queue.job.duration'] ?? null);
+    }
+
+    #[Test]
+    public function metricsCannotHideTheOriginalFailureOrBlockTheDeadLetter(): void
+    {
+        $queue = $this->queueWithBrokenMetrics();
+        $queue->registerHandler(SampleJob::class, new ScriptedHandler(failuresBeforeSuccess: 1));
+        $queue->dispatch(new SampleJob(), new DispatchOptions(maxRetries: 0));
+        $result = $queue->processNext();
+        self::assertSame('boom #1', $result?->exception?->getMessage());
+        self::assertCount(1, $this->driver->deadLettered);
+        self::assertSame([], $this->driver->acknowledged);
+    }
+
+    #[Test]
+    public function aFailedCounterDoesNotSuppressTheBatchGauge(): void
+    {
+        $metrics = $this->createMock(MetricsCollector::class);
+        $metrics->expects(self::once())->method('increment')->with('queue.batch_dispatched')->willThrowException(new \RuntimeException());
+        $metrics->expects(self::once())->method('gauge')->with('queue.batch_size', 2);
+        $queue = new JobQueue($this->driver, telemetry: new QueueTelemetry(metrics: $metrics));
+        $queue->dispatchBatch([new SampleJob(), new SampleJob()]);
+        self::assertSame(2, $this->driver->size('default'));
+    }
+
+    #[Test]
+    public function metricsCannotInterruptDispatchOrChangeTheAckOutcome(): void
+    {
+        $queue = $this->queueWithBrokenMetrics();
+        $handler = new ScriptedHandler();
+        $queue->registerHandler(SampleJob::class, $handler);
+        $batch = $queue->dispatchBatch([new SampleJob()]);
+        self::assertSame('ack_confirmed', $queue->processNext()?->ackStatus);
+        self::assertSame([$batch->envelopes[0]->id->value], $this->driver->acknowledged);
+        $this->driver->failAcknowledge = true;
+        $queue->dispatch(new SampleJob());
+        $uncertain = $queue->processNext('default');
+        self::assertNotNull($uncertain);
+        self::assertSame('ack_uncertain', $uncertain->ackStatus);
+        self::assertSame('acknowledgement lost', $uncertain->exception?->getMessage());
+        self::assertSame(2, $handler->calls);
+    }
+
+    #[Test]
+    public function metricsCannotTurnASuccessfulRetryIntoADeadLetter(): void
+    {
+        $queue = $this->queueWithBrokenMetrics();
+        $handler = new ScriptedHandler(failuresBeforeSuccess: 1);
+        $queue->registerHandler(SampleJob::class, $handler);
+        $queue->dispatch(new SampleJob(), new DispatchOptions(maxRetries: 1));
+        self::assertSame('not_attempted', $queue->processNext()?->ackStatus);
+        self::assertSame(1, $this->driver->size('default'));
+        self::assertSame('ack_confirmed', $queue->processNext('default')?->ackStatus);
+        self::assertSame([], $this->driver->deadLettered);
+        self::assertSame(2, $handler->calls);
+    }
+
+    #[Test]
+    public function eitherSideCanRequireIsolatedFiberStorage(): void
+    {
+        foreach ([[true, false], [false, true], [true, true]] as [$queueStrict, $workerStrict]) {
+            $queue = new JobQueue($this->driver, new QueueConfiguration(multiTenant: $queueStrict));
+            try {
+                $queue->verifyFiberContext($workerStrict, null);
+                self::fail('strict mode was bypassed');
+            } catch (InvalidConfigurationException $failure) {
+                self::assertSame('context', $failure->setting);
+            }
+        }
     }
 
     #[Test]
@@ -72,8 +172,24 @@ final class JobQueueTest extends TestCase
 
         self::assertTrue($result?->success);
         self::assertSame(1, $handler->calls);
+        self::assertSame('ack_confirmed', $result->ackStatus);
+        self::assertSame(1, self::counter($this->metrics, 'queue.job.ack_confirmed'));
+        self::assertTrue($result->handlerSucceeded);
         self::assertCount(1, $this->driver->acknowledged);
         self::assertSame(1, self::counter($this->metrics, 'queue.job.completed'));
+    }
+
+    #[Test]
+    public function aHandlerFailureNeverClaimsToHaveAcknowledgedTheJob(): void
+    {
+        $this->handler(failures: 1);
+        $this->manager->dispatch(new SampleJob(), new DispatchOptions(maxRetries: 0));
+        $result = $this->manager->processNext();
+        self::assertNotNull($result);
+        self::assertFalse($result->handlerSucceeded);
+        self::assertFalse($result->success);
+        self::assertSame('not_attempted', $result->ackStatus);
+        self::assertSame([], $this->driver->acknowledged);
     }
 
     #[Test]
@@ -140,7 +256,12 @@ final class JobQueueTest extends TestCase
 
         $result = $this->manager->processNext();
 
-        self::assertTrue($result?->success);
+        self::assertFalse($result?->success);
+        self::assertTrue($result->handlerSucceeded);
+        self::assertSame('ack_uncertain', $result->ackStatus);
+        self::assertSame(1, self::counter($this->metrics, 'queue.job.ack_uncertain'));
+        self::assertSame(1, self::counter($this->metrics, 'queue.job.handler_succeeded'));
+        self::assertSame(0, self::counter($this->metrics, 'queue.job.completed'));
         self::assertSame(1, $handler->calls);
         self::assertSame(0, $this->driver->size('default'));
         self::assertSame(1, self::counter($this->metrics, 'queue.driver.ack_error'));
@@ -157,6 +278,7 @@ final class JobQueueTest extends TestCase
 
         self::assertFalse($result?->success);
         self::assertSame(1, self::counter($this->metrics, 'queue.driver.dead_letter_error'));
+        self::assertSame(0, self::counter($this->metrics, 'queue.job.dead_letter'));
     }
 
     #[Test]
@@ -169,6 +291,7 @@ final class JobQueueTest extends TestCase
         $this->manager->processNext();
 
         self::assertSame(1, self::counter($this->metrics, 'queue.driver.push_error'));
+        self::assertSame(0, self::counter($this->metrics, 'queue.job.retried'));
         self::assertCount(1, $this->driver->deadLettered);
     }
 

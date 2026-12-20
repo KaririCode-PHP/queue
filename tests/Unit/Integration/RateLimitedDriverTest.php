@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Unit\Integration;
 
+use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
 use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
 use KaririCode\Queue\Core\Driver\MemoryDriver;
 use KaririCode\Queue\Core\JobQueue;
@@ -24,6 +25,18 @@ final class RateLimitedDriverTest extends TestCase
 {
     use ReadsContractDefaults;
     use ReadsMetrics;
+
+    #[Test]
+    public function collectorFailurePreservesRateLimitDenial(): void
+    {
+        $metrics = $this->createMock(MetricsCollector::class);
+        $metrics->expects(self::once())->method('increment')->with('queue.rate_limited')->willThrowException(new \RuntimeException());
+        $inner = new FaultyDriver();
+        $driver = new RateLimitedDriver($inner, new StubRateLimiter(allow: false), metrics: $metrics);
+        (new JobQueue($driver))->dispatch(new SampleJob());
+        self::assertNull($driver->pop('default'));
+        self::assertSame(1, $inner->size('default'));
+    }
 
     #[Test]
     public function deniedTokenLeavesTheJobQueuedAndUntouched(): void

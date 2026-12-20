@@ -17,6 +17,14 @@ use Random\Randomizer;
 final class JobIdentifierTest extends TestCase
 {
     #[Test]
+    public function equalityUsesTheWholeNormalizedValue(): void
+    {
+        $id = new JobIdentifier('01a21ce0-6e00-7625-a745-2301ffffffff');
+        self::assertTrue($id->equals(new JobIdentifier(strtoupper($id->value))));
+        self::assertFalse($id->equals(new JobIdentifier('01a21ce0-6e00-7625-a745-2301fffffffe')));
+    }
+
+    #[Test]
     public function generatedIdentifiersAreRfc9562Version7(): void
     {
         for ($i = 0; $i < 200; ++$i) {

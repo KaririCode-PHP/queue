@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Integration;
 
-use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
 use KaririCode\EventLoop\Contract\EventLoop;
 use KaririCode\Queue\Contract\ObservableWorker;
 use KaririCode\Queue\Core\JobQueue;
+use KaririCode\Queue\Core\QueueMetrics;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 use Random\Randomizer;
@@ -81,7 +81,7 @@ final class EventLoopWorker implements ObservableWorker
     private readonly float $baseIntervalMs;
     private readonly float $maxIntervalMs;
     private readonly float $backoffMultiplier;
-    private readonly ?MetricsCollector $metrics;
+    private readonly ?QueueMetrics $metrics;
     private int $maxJobs = 0;
 
     /** Jobs processed since the last start(): $maxJobs counts these */
@@ -105,7 +105,7 @@ final class EventLoopWorker implements ObservableWorker
         $this->baseIntervalMs = $config->workerMinSleepMs;
         $this->maxIntervalMs = $config->workerMaxSleepMs;
         $this->backoffMultiplier = $config->workerBackoffMultiplier;
-        $this->metrics = $telemetry?->metrics;
+        $this->metrics = QueueMetrics::wrap($telemetry?->metrics);
         $this->workerId = 'evloop-worker-' . bin2hex((new Randomizer())->getBytes(4));
         $this->currentIntervalMs = $this->baseIntervalMs;
     }

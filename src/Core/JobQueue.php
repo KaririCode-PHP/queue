@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace KaririCode\Queue\Core;
 
 use KaririCode\AsyncPrimitives\Contract\BackoffStrategy;
-use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
 use KaririCode\AsyncPrimitives\Core\Retry\ExponentialBackoff;
 use KaririCode\Contract\Context\ContextStorage;
 use KaririCode\Exception\Failure;
@@ -15,9 +14,12 @@ use KaririCode\Queue\Contract\JobHandler;
 use KaririCode\Queue\Contract\JobMiddleware;
 use KaririCode\Queue\Contract\QueueDriver;
 use KaririCode\Queue\Contract\WorkerEventHandler;
+use KaririCode\Queue\Core\Worker\FiberContext;
 use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Exception\DriverFailureException;
 use KaririCode\Queue\Exception\HandlerNotFoundException;
+use KaririCode\Queue\Exception\InvalidConfigurationException;
+use KaririCode\Queue\Exception\PermanentFailureException;
 use KaririCode\Queue\Exception\PushFailedException;
 use KaririCode\Queue\Exception\UnprocessableJobException;
 use KaririCode\Queue\ValueObject\DispatchOptions;
@@ -104,7 +106,7 @@ final class JobQueue
 
     private readonly BackoffStrategy $backoff;
     private readonly QueueConfiguration $config;
-    private readonly ?MetricsCollector $metrics;
+    private readonly ?QueueMetrics $metrics;
     private readonly ?WorkerEventHandler $events;
 
     private readonly ?ContextPropagator $propagator;
@@ -122,12 +124,25 @@ final class JobQueue
     ) {
         $this->identifiers = new JobIdentifierSequence();
         $this->config = $config ?? new QueueConfiguration();
-        $this->metrics = $telemetry?->metrics;
+        $this->metrics = QueueMetrics::wrap($telemetry?->metrics);
         $this->events = $telemetry?->events;
         $this->propagator = $telemetry?->propagator;
         $this->context = $telemetry?->context;
         $this->backoff = $backoff ?? new ExponentialBackoff();
         $this->defaultQueue = $this->config->name;
+    }
+
+    /** @internal Check the storage actually used by this queue, even if the worker overrides its config. */
+    public function verifyFiberContext(bool $multiTenant, ?QueueTelemetry $worker): void
+    {
+        if (!$multiTenant && !$this->config->multiTenant) {
+            return;
+        }
+        if (!$this->context instanceof FiberContext || $this->propagator !== $this->context
+            || ($worker->context ?? $this->context) !== $this->context
+            || ($worker->propagator ?? $this->propagator) !== $this->propagator) {
+            throw InvalidConfigurationException::invalidContext();
+        }
     }
 
     // ── Configuration ────────────────────────────────────────────────────
@@ -275,8 +290,6 @@ final class JobQueue
      */
     public function processEnvelope(string $queueName, JobEnvelope $envelope): JobResult
     {
-        $this->propagator?->restore($envelope->context);
-
         $processing = $envelope
             ->withStatus(JobStatus::Processing)
             ->withAttemptIncremented();
@@ -284,6 +297,11 @@ final class JobQueue
         $start = (int) hrtime(true);
 
         try {
+            try {
+                $this->propagator?->restore($envelope->context);
+            } catch (InvalidConfigurationException $invalid) {
+                throw PermanentFailureException::ofJob($envelope->id->value, $invalid);
+            }
             $this->executeMiddlewareChain($processing);
         } catch (\Throwable $throwable) {
             return $this->handleFailure(queueName: $queueName, envelope: $processing, throwable: $throwable, durationMs: self::elapsedMs($start));
@@ -291,8 +309,22 @@ final class JobQueue
 
         $durationMs = self::elapsedMs($start);
 
-        $this->acknowledge($queueName, $processing);
+        // Do not spend the remaining lease on a potentially slow collector.
+        $ackError = null;
+        try {
+            $this->driver->acknowledge($queueName, $processing);
+        } catch (\Throwable $error) {
+            $ackError = $error;
+        }
+
+        $this->metrics?->increment('queue.job.handler_succeeded');
         $this->metrics?->recordLatency('queue.job.duration', $durationMs);
+        if ($ackError !== null) {
+            $this->metrics?->increment('queue.driver.ack_error');
+            $this->metrics?->increment('queue.job.ack_uncertain');
+            return JobResult::uncertain($durationMs, $ackError);
+        }
+        $this->metrics?->increment('queue.job.ack_confirmed');
         $this->metrics?->increment('queue.job.completed');
         $this->emit(static fn(WorkerEventHandler $events) => $events->onJobProcessed($processing, $durationMs));
 
@@ -393,12 +425,14 @@ final class JobQueue
 
         try {
             $this->driver->push($queueName, $retrying);
-            $this->metrics?->increment('queue.job.retried');
-            $this->emit(static fn(WorkerEventHandler $events) => $events->onJobRetried($retrying, $delaySeconds));
         } catch (\Throwable) {
             $this->metrics?->increment('queue.driver.push_error');
             $this->moveToDeadLetter($queueName, $failed);
+            return;
         }
+
+        $this->metrics?->increment('queue.job.retried');
+        $this->emit(static fn(WorkerEventHandler $events) => $events->onJobRetried($retrying, $delaySeconds));
     }
 
     private function moveToDeadLetter(string $queueName, JobEnvelope $envelope): void
@@ -407,19 +441,12 @@ final class JobQueue
 
         try {
             $this->driver->fail(queueName: $queueName, envelope: $deadLetter, reason: $deadLetter->failReason ?? 'unknown');
-            $this->metrics?->increment('queue.job.dead_letter');
         } catch (\Throwable) {
             $this->metrics?->increment('queue.driver.dead_letter_error');
+            return;
         }
-    }
 
-    private function acknowledge(string $queueName, JobEnvelope $envelope): void
-    {
-        try {
-            $this->driver->acknowledge($queueName, $envelope);
-        } catch (\Throwable) {
-            $this->metrics?->increment('queue.driver.ack_error');
-        }
+        $this->metrics?->increment('queue.job.dead_letter');
     }
 
     /**

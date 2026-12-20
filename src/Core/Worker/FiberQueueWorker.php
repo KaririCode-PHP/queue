@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Core\Worker;
 
-use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
+use KaririCode\Queue\Contract\LeaseHeartbeat;
 use KaririCode\Queue\Contract\Worker;
 use KaririCode\Queue\Core\JobQueue;
+use KaririCode\Queue\Core\QueueMetrics;
 use KaririCode\Queue\Exception\PermanentFailureException;
 use KaririCode\Queue\Exception\WorkerMisuseException;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
@@ -103,7 +104,7 @@ final class FiberQueueWorker implements Worker
     private readonly float $backoffMultiplier;
     private readonly int $memoryLimitMb;
     private readonly float $drainTimeoutSeconds;
-    private readonly ?MetricsCollector $metrics;
+    private readonly ?QueueMetrics $metrics;
 
     /**
      * Queue name, concurrency, idle polling bounds, memory limit and drain
@@ -116,6 +117,7 @@ final class FiberQueueWorker implements Worker
         ?JobFibers $jobFibers = null,
     ) {
         $config ??= new QueueConfiguration();
+        $queue->verifyFiberContext($config->multiTenant, $telemetry);
         $this->jobFibers = $jobFibers ?? new JobFibers();
         $this->queueName = $config->name;
         $this->concurrency = $config->workerConcurrency;
@@ -124,7 +126,7 @@ final class FiberQueueWorker implements Worker
         $this->backoffMultiplier = $config->workerBackoffMultiplier;
         $this->memoryLimitMb = $config->workerMemoryLimitMb;
         $this->drainTimeoutSeconds = $config->workerDrainTimeoutSeconds;
-        $this->metrics = $telemetry?->metrics;
+        $this->metrics = QueueMetrics::wrap($telemetry?->metrics);
         $this->workerId = 'fiber-worker-' . bin2hex((new Randomizer())->getBytes(4));
     }
 
@@ -178,11 +180,12 @@ final class FiberQueueWorker implements Worker
 
     private function spawnFibers(int $maxJobs): bool
     {
-        $spawned = false;
+        $admitted = 0;
+        $capacity = $this->concurrency - \count($this->fibers);
 
-        while ($this->shouldRun && \count($this->fibers) < $this->concurrency) {
-            if ($maxJobs > 0 && $this->taken >= $maxJobs) {
-                break; // the run stops below
+        while ($this->shouldRun && $admitted < $capacity) {
+            if ($this->memoryExceeded() || ($maxJobs > 0 && $this->taken >= $maxJobs)) {
+                break;
             }
 
             $envelope = $this->queue->tryPop($this->queueName);
@@ -192,34 +195,45 @@ final class FiberQueueWorker implements Worker
             }
 
             ++$this->taken;
-            $spawned = true;
-
-            $fiber = new \Fiber(function () use ($envelope): void {
-                try {
-                    $result = $this->queue->processEnvelope($this->queueName, $envelope);
-                } finally {
-                    $this->queue->clearContext(); // inside the job's fiber: a per-fiber storage clears this job only
-                }
-                ++$this->processedCount;
-
-                if (!$result->success) {
-                    ++$this->failedCount;
-                }
-            });
-
-            $this->jobFibers->adopt($fiber);
-            $id = spl_object_id($fiber);
-            $this->fibers[$id] = $fiber;
-            $this->jobIds[$id] = $envelope->id->value;
-
-            $this->advance($fiber, static fn(\Fiber $running): mixed => $running->start());
+            ++$admitted;
+            $this->startJob($envelope);
         }
 
         if ($maxJobs > 0 && $this->taken >= $maxJobs) {
             $this->shouldRun = false;
         }
 
-        return $spawned;
+        return $admitted > 0;
+    }
+
+    private function startJob(\KaririCode\Queue\Core\JobEnvelope $envelope): void
+    {
+        $fiber = new \Fiber(function () use ($envelope): void {
+            try {
+                $result = $this->queue->processEnvelope($this->queueName, $envelope);
+            } finally {
+                $this->queue->clearContext(); // inside the job's fiber: a per-fiber storage clears this job only
+            }
+            ++$this->processedCount;
+
+            if (!$result->success) {
+                ++$this->failedCount;
+            }
+        });
+
+        $this->jobFibers->adopt($fiber);
+        $driver = $this->queue->driver;
+        if ($driver instanceof LeaseHeartbeat) {
+            $queueName = $this->queueName;
+            $this->jobFibers->onResume($fiber, static function () use ($driver, $queueName, $envelope): void {
+                $driver->heartbeat($queueName, $envelope);
+            });
+        }
+        $id = spl_object_id($fiber);
+        $this->fibers[$id] = $fiber;
+        $this->jobIds[$id] = $envelope->id->value;
+
+        $this->advance($fiber, static fn(\Fiber $running): mixed => $running->start());
     }
 
     private function resumeYieldedFibers(): bool

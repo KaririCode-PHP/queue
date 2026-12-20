@@ -42,6 +42,7 @@
         "psr/event-dispatcher": "^1.0"
     },
     "suggest": {
+        "ext-pdo_pgsql": "Core\\Driver\\PostgresDriver",
         "ext-redis": "Core\\Driver\\RedisDriver",
         "kariricode/async": "Integration\\PromiseDispatcher",
         "kariricode/console": "queue:work, through QueueServiceProvider (^6.1)",

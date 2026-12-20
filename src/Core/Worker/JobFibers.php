@@ -58,11 +58,17 @@ final class JobFibers
     /** @var \WeakMap<\Fiber<mixed, mixed, mixed, mixed>, true> */
     private \WeakMap $owned;
 
+    /** @var \WeakMap<\Fiber<mixed, mixed, mixed, mixed>, \Closure(): void> */
+    private \WeakMap $heartbeats;
+
     public function __construct()
     {
         /** @var \WeakMap<\Fiber<mixed, mixed, mixed, mixed>, true> $owned */
         $owned = new \WeakMap();
         $this->owned = $owned;
+        /** @var \WeakMap<\Fiber<mixed, mixed, mixed, mixed>, \Closure(): void> $heartbeats */
+        $heartbeats = new \WeakMap();
+        $this->heartbeats = $heartbeats;
     }
 
     public function cooperate(): void
@@ -71,6 +77,10 @@ final class JobFibers
 
         if ($fiber !== null && isset($this->owned[$fiber])) {
             \Fiber::suspend(self::COOPERATION);
+            $heartbeat = $this->heartbeats[$fiber] ?? null;
+            if ($heartbeat !== null) {
+                $heartbeat();
+            }
         }
     }
 
@@ -82,6 +92,16 @@ final class JobFibers
     public function adopt(\Fiber $fiber): void
     {
         $this->owned[$fiber] = true;
+    }
+
+    /**
+     * @internal Check ownership before returning control to the handler.
+     * @param \Fiber<mixed, mixed, mixed, mixed> $fiber
+     * @param \Closure(): void $heartbeat
+     */
+    public function onResume(\Fiber $fiber, \Closure $heartbeat): void
+    {
+        $this->heartbeats[$fiber] = $heartbeat;
     }
 
     /** @internal whether a fiber suspended itself through cooperate() */

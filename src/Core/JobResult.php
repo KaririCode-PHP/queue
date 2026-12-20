@@ -7,7 +7,7 @@ namespace KaririCode\Queue\Core;
 /**
  * Immutable result of job processing.
  *
- * Preconditions: success is false exactly when the job threw; errorMessage
+ * Preconditions: success requires both handler success and a confirmed ACK; errorMessage
  * and exception then describe the failure, and durationMs covers the
  * middleware and the handler.
  *
@@ -37,11 +37,25 @@ final readonly class JobResult
         public float $durationMs,
         public ?string $errorMessage = null,
         public ?\Throwable $exception = null,
+        public bool $handlerSucceeded = false,
+        public string $ackStatus = 'not_attempted',
     ) {}
 
     public static function success(float $durationMs): self
     {
-        return new self(success: true, durationMs: $durationMs);
+        return new self(success: true, durationMs: $durationMs, handlerSucceeded: true, ackStatus: 'ack_confirmed');
+    }
+
+    public static function uncertain(float $durationMs, \Throwable $exception): self
+    {
+        return new self(
+            success: false,
+            durationMs: $durationMs,
+            errorMessage: $exception->getMessage(),
+            exception: $exception,
+            handlerSucceeded: true,
+            ackStatus: 'ack_uncertain',
+        );
     }
 
     public static function failure(float $durationMs, \Throwable $exception): self

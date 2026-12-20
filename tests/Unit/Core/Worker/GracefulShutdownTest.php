@@ -6,6 +6,7 @@ namespace KaririCode\Queue\Tests\Unit\Core\Worker;
 
 use KaririCode\AsyncPrimitives\Core\Process\SignalHandler;
 use KaririCode\Queue\Core\Worker\GracefulShutdown;
+use KaririCode\Queue\Tests\Fixture\IsolatesShutdownSignals;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
@@ -21,21 +22,7 @@ use PHPUnit\Framework\TestCase;
 #[RequiresPhpExtension('posix')]
 final class GracefulShutdownTest extends TestCase
 {
-    private bool $asyncSignals = false;
-
-    protected function setUp(): void
-    {
-        $this->asyncSignals = pcntl_async_signals();
-    }
-
-    protected function tearDown(): void
-    {
-        foreach ([\SIGTERM, \SIGINT, \SIGQUIT] as $signal) {
-            pcntl_signal($signal, \SIG_DFL);
-        }
-
-        pcntl_async_signals($this->asyncSignals);
-    }
+    use IsolatesShutdownSignals;
 
     /** @return iterable<string, array{int, bool}> */
     public static function signals(): iterable
@@ -60,7 +47,7 @@ final class GracefulShutdownTest extends TestCase
         $shutdown->register();
         self::assertFalse($shutdown->wasSignaled());
 
-        posix_kill(posix_getpid(), $signal);
+        $this->signalSelf($signal);
 
         self::assertTrue($shutdown->wasSignaled());
         self::assertSame(['first', 'second'], $calls);
@@ -94,7 +81,7 @@ final class GracefulShutdownTest extends TestCase
         });
         $shutdown->register();
 
-        posix_kill(posix_getpid(), \SIGTERM);
+        $this->signalSelf(\SIGTERM);
 
         self::assertTrue($shutdown->wasSignaled());
         self::assertSame(['the application', 'the shutdown'], $calls, 'one handler, both listeners');
@@ -107,7 +94,7 @@ final class GracefulShutdownTest extends TestCase
         $shutdown->register();
         pcntl_async_signals(false); // the signal now waits for pcntl_signal_dispatch()
 
-        posix_kill(posix_getpid(), \SIGTERM);
+        $this->signalSelf(\SIGTERM);
 
         self::assertTrue($shutdown->wasSignaled());
     }

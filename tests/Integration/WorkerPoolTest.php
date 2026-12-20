@@ -11,6 +11,7 @@ use KaririCode\Queue\Core\Worker\GracefulShutdown;
 use KaririCode\Queue\Core\Worker\WorkerPool;
 use KaririCode\Queue\Integration\EventLoopWorker;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
+use KaririCode\Queue\Tests\Fixture\IsolatesShutdownSignals;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\ValueObject\DispatchOptions;
@@ -24,16 +25,27 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(GracefulShutdown::class)]
 final class WorkerPoolTest extends TestCase
 {
+    use IsolatesShutdownSignals;
+
     #[Test]
     public function eventLoopWorkersOfSeveralQueuesShareOneLoopAndStopTogether(): void
     {
         $loop = new LoopDriver();
         $pool = new WorkerPool();
         $handled = 0;
+        $activeAfterStop = null;
         $manager = new JobQueue(new FaultyDriver());
-        $manager->registerHandler(SampleJob::class, new ScriptedHandler(onHandle: static function () use ($pool, &$handled): void {
+        $manager->registerHandler(SampleJob::class, new ScriptedHandler(onHandle: static function () use ($pool, $loop, &$handled, &$activeAfterStop): void {
             if (++$handled === 2) {
-                $pool->stopAll();
+                try {
+                    $pool->stopAll();
+                    $activeAfterStop = $pool->runningCount;
+                } finally {
+                    // A thrown stop is caught by JobQueue. Escape the loop even in that case.
+                    if ($activeAfterStop !== 0) {
+                        $loop->stop();
+                    }
+                }
             }
         }));
         $manager->dispatch(new SampleJob(), new DispatchOptions(queue: 'mail'));
@@ -50,6 +62,7 @@ final class WorkerPoolTest extends TestCase
         $loop->run();
 
         self::assertSame(2, $handled);
+        self::assertSame(0, $activeAfterStop, 'stopAll must stop every worker before returning');
         self::assertSame(2, $pool->workerCount);
         self::assertSame(0, $pool->runningCount);
         self::assertSame(2, $pool->totalProcessed);
@@ -68,14 +81,10 @@ final class WorkerPoolTest extends TestCase
         $worker->start();
         $pool->registerSignalHandlers();
 
-        try {
-            posix_kill(posix_getpid(), \SIGTERM);
-            pcntl_signal_dispatch();
+        $this->signalSelf(\SIGTERM);
+        pcntl_signal_dispatch();
 
-            self::assertSame(0, $pool->runningCount);
-        } finally {
-            pcntl_signal(\SIGTERM, \SIG_DFL);
-        }
+        self::assertSame(0, $pool->runningCount);
     }
 
     #[RequiresFunction('posix_kill')]
@@ -93,14 +102,10 @@ final class WorkerPoolTest extends TestCase
         $worker->start();
         $pool->registerSignalHandlers();
 
-        try {
-            posix_kill(posix_getpid(), \SIGTERM);
-            pcntl_signal_dispatch();
+        $this->signalSelf(\SIGTERM);
+        pcntl_signal_dispatch();
 
-            self::assertSame(['the application'], $calls, 'the pool listened through the given handler');
-            self::assertSame(0, $pool->runningCount);
-        } finally {
-            pcntl_signal(\SIGTERM, \SIG_DFL);
-        }
+        self::assertSame(['the application'], $calls, 'the pool listened through the given handler');
+        self::assertSame(0, $pool->runningCount);
     }
 }

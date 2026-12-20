@@ -42,6 +42,7 @@ final readonly class RedisDriverOptions
         public string $prefix = 'kc_queue:',
         public int $leaseSeconds = 300,
         public int $batchTtlSeconds = 604_800,
+        public bool $heartbeat = false,
     ) {
         match (true) {
             $prefix === '' => throw InvalidConfigurationException::blank('prefix'),

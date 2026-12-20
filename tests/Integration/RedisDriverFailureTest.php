@@ -8,6 +8,7 @@ use KaririCode\Queue\Core\Driver\RedisDriver;
 use KaririCode\Queue\Core\Driver\RedisDriverOptions;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobIdentifier;
+use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
 use KaririCode\Queue\Core\Serializer\SignedJobSerializer;
 use KaririCode\Queue\Enum\DriverCapability;
@@ -18,9 +19,13 @@ use KaririCode\Queue\Exception\PushFailedException;
 use KaririCode\Queue\Exception\ScriptFailedException;
 use KaririCode\Queue\Exception\SerializerMisuseException;
 use KaririCode\Queue\Exception\TransactionFailedException;
+use KaririCode\Queue\Tests\Fixture\RecordingEvents;
+use KaririCode\Queue\Tests\Fixture\RequiresProgress;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
+use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\Tests\Fixture\ScriptedRedis;
 use KaririCode\Queue\Tests\Fixture\UnencodableJob;
+use KaririCode\Queue\ValueObject\QueueTelemetry;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -33,6 +38,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(RedisDriver::class)]
 final class RedisDriverFailureTest extends TestCase
 {
+    use RequiresProgress;
+
     private ScriptedRedis $redis;
 
     private string $prefix;
@@ -57,7 +64,7 @@ final class RedisDriverFailureTest extends TestCase
     protected function tearDown(): void
     {
         if (isset($this->redis) && $this->redis->isConnected()) {
-            $this->redis->failHSet = false;
+            $this->redis->failEnqueue = false;
             $this->redis->queueBadCommand = false;
             $this->redis->abortExec = false;
             $this->redis->failEval = false;
@@ -70,10 +77,145 @@ final class RedisDriverFailureTest extends TestCase
     }
 
     #[Test]
+    public function aLostAckResponseIsUncertainEvenAfterRedisSettledTheBatch(): void
+    {
+        $driver = $this->driver();
+        $events = new RecordingEvents();
+        $queue = new JobQueue($driver, telemetry: new QueueTelemetry(events: $events));
+        $handler = new ScriptedHandler(onHandle: function (): void {
+            $this->redis->loseNextEvalReply = true;
+        });
+        $queue->registerHandler(SampleJob::class, $handler);
+        $batch = $queue->dispatchBatch([new SampleJob()]);
+        $result = $queue->processNext();
+        self::assertNotNull($result);
+        self::assertTrue($result->handlerSucceeded);
+        self::assertFalse($result->success);
+        self::assertSame('ack_uncertain', $result->ackStatus);
+        self::assertInstanceOf(AcknowledgeFailedException::class, $result->exception);
+        self::assertNotContains('processed', $events->calls);
+        self::assertSame(1, $queue->batch($batch->id)?->completed);
+        self::assertSame(0, $queue->status()->total);
+        self::assertNull($queue->processNext());
+        self::assertSame(1, $handler->calls);
+    }
+
+    #[Test]
+    public function aBrokenReadyIndexIsNotAnEmptyQueue(): void
+    {
+        $driver = $this->driver();
+        $key = $this->prefix . '{q}:ready';
+        $this->redis->set($key, 'wrong type');
+        try {
+            $driver->pop('q');
+            self::fail('pop must surface the script error');
+        } catch (ScriptFailedException $error) {
+            self::assertSame('pop', $error->operation);
+            self::assertSame('q', $error->queueName);
+            self::assertStringContainsString('WRONGTYPE', $error->redisError);
+        }
+        self::assertNull($this->redis->getLastError());
+        $this->redis->del($key);
+        self::assertNull($driver->pop('q'));
+    }
+
+    #[Test]
+    public function luaArgumentsAreStringsBeforeAnyClientCoercion(): void
+    {
+        $driver = $this->driver();
+        $later = self::envelope()->withDelay(3600);
+        $driver->pushBatch('q', [$later, self::envelope()]);
+        self::assertSame([], $driver->reconcile('q')['ids']);
+        self::assertTrue($driver->remove('q', $later->id->value));
+        $first = $driver->pop('q');
+        self::assertNotNull($first);
+        $driver->renew('q', $first);
+        $driver->fail('q', $first, 'terminal');
+        self::assertTrue($driver->retryFailed('q', $first->id->value));
+        $second = $driver->pop('q');
+        self::assertNotNull($second);
+        self::assertNotSame($first->leaseReceipt, $second->leaseReceipt);
+        $driver->acknowledge('q', $second);
+        self::assertSame([], $this->redis->nonStringArgumentTypes);
+    }
+
+    #[Test]
+    public function malformedScriptRepliesCannotConfirmRemovalOrInventOrphanIds(): void
+    {
+        $driver = $this->driver();
+        $job = self::envelope();
+        $driver->push('q', $job);
+        $this->redis->evalReply = [1];
+        self::assertFalse($driver->remove('q', $job->id->value));
+        self::assertSame(1, $driver->size('q'));
+        $this->redis->evalReply = ['42', false, 'a', 1, 'b'];
+        self::assertSame(['cursor' => '42', 'ids' => ['a', 'b']], $driver->reconcile('q'));
+    }
+
+    #[Test]
+    public function reconciliationRejectsANonNumericCursorBeforeIssuingAnyCommand(): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->driver()->reconcile('q', 'jobs', '-1');
+    }
+
+    #[Test]
+    public function aMalformedReservationNeverBecomesAJob(): void
+    {
+        $driver = $this->driver();
+        $job = self::envelope();
+        $payload = (new JsonJobSerializer())->serialize($job);
+        $delivery = [$job->id->value, $payload, 1, 'receipt'];
+        foreach ([0, 1, 2, 3] as $field) {
+            $invalid = $delivery;
+            $invalid[$field] = $field === 2 ? '1' : 123;
+            $this->redis->evalReply = $invalid;
+            self::assertNull($driver->pop('q'));
+            $missing = $delivery;
+            unset($missing[$field]);
+            $this->redis->evalReply = $missing;
+            self::assertNull($driver->pop('q'));
+        }
+        $this->redis->evalReply = $delivery;
+        self::assertSame('receipt', $this->driver()->pop('q')?->leaseReceipt);
+    }
+
+    #[Test]
+    public function anUnexpectedExecCodeIsNotAnEnqueueConfirmation(): void
+    {
+        $driver = $this->driver();
+        foreach ([0, 2, -1, 'ERR test'] as $unexpected) {
+            $this->redis->execReply = [$unexpected];
+            try {
+                $driver->push('q', self::envelope());
+                self::fail('unexpected result');
+            } catch (TransactionFailedException $failure) {
+                self::assertSame(0, $failure->failedReply);
+            }
+        }
+        $this->redis->execReply = [1, -1];
+        try {
+            $driver->size('q');
+            self::fail('negative count');
+        } catch (TransactionFailedException $failure) {
+            self::assertSame(1, $failure->failedReply);
+        }
+    }
+
+    #[Test]
+    public function recordsWithoutASeparatorAreNotPayloads(): void
+    {
+        $driver = $this->driver();
+        $job = self::envelope();
+        $this->redis->hSet($this->prefix . '{q}:jobs', $job->id->value, 'x' . (new JsonJobSerializer())->serialize($job));
+        self::assertNull($driver->find('q', $job->id->value));
+    }
+
+    #[Test]
     public function aFailureInsideTheTransactionDiscardsItAndKeepsTheConnectionUsable(): void
     {
         $driver = $this->driver();
-        $this->redis->failHSet = true;
+        $this->redis->failEnqueue = true;
 
         try {
             $driver->push('q', self::envelope());
@@ -84,7 +226,7 @@ final class RedisDriverFailureTest extends TestCase
         }
 
         self::assertSame(1, $this->redis->discards);
-        $this->redis->failHSet = false;
+        $this->redis->failEnqueue = false;
         $driver->push('q', self::envelope());
         self::assertSame(1, $driver->size('q'), 'out of MULTI: the next commands run at once');
     }
@@ -309,6 +451,68 @@ final class RedisDriverFailureTest extends TestCase
 
         self::assertSame([DriverCapability::Priority, DriverCapability::DelayedDispatch, DriverCapability::AtomicBatch, DriverCapability::DeadLetterQueue, DriverCapability::Acknowledgment], $supported);
         self::assertSame('redis', $driver->name);
+    }
+
+    #[Test]
+    public function wrongTypeRejectsTheWholeBatchBeforeWritingAnyRecord(): void
+    {
+        $driver = $this->driver();
+        $this->redis->set($this->prefix . '{q}:ready', 'bad');
+        try {
+            $driver->pushBatch('q', [self::envelope(), self::envelope()]);
+            self::fail('wrong key type');
+        } catch (TransactionFailedException $e) {
+            self::assertStringContainsString('WRONGTYPE', $e->redisError);
+            self::assertSame(0, $e->failedReply);
+        }
+        self::assertSame(0, $this->redis->hLen($this->prefix . '{q}:jobs'));
+    }
+
+    #[Test]
+    public function reconciliationReportsBothDirectionsWithoutRepairing(): void
+    {
+        $driver = $this->driver();
+        $driver->push('q', self::envelope());
+        $this->redis->hSet($this->prefix . '{q}:jobs', 'orphan', 'not indexed');
+        $this->redis->zAdd($this->prefix . '{q}:ready', 1, 'dangling');
+        self::assertSame(['orphan'], $driver->reconcile('q')['ids']);
+        self::assertSame(['dangling'], $driver->reconcile('q', 'ready')['ids']);
+        self::assertSame(2, $driver->size('q'));
+    }
+
+    #[Test]
+    public function aFalseExecReplyAfterAValidZeroIsReported(): void
+    {
+        $this->redis->partialExec = true;
+        try {
+            $this->driver()->size('q');
+            self::fail('failed command inside EXEC');
+        } catch (TransactionFailedException $failure) {
+            self::assertSame(1, $failure->failedReply);
+        }
+    }
+
+    #[Test]
+    public function replayChecksDestinationBeforeRemovingTheDeadLetter(): void
+    {
+        $driver = $this->driver();
+        $driver->push('q', self::envelope());
+        $envelope = $driver->pop('q');
+        self::assertNotNull($envelope);
+        $driver->fail('q', $envelope, 'boom');
+        $this->redis->set($this->prefix . '{q}:ready', 'bad');
+        try {
+            $driver->retryFailed('q', $envelope->id->value);
+            self::fail('invalid destination');
+        } catch (ScriptFailedException $error) {
+            self::assertStringContainsString('WRONGTYPE', $error->redisError);
+        }
+        self::assertCount(1, $driver->failed('q'));
+        $this->redis->del($this->prefix . '{q}:ready');
+        self::assertTrue($driver->retryFailed('q', $envelope->id->value));
+        self::assertFalse($driver->retryFailed('q', $envelope->id->value));
+        self::assertSame(1, $driver->size('q'));
+        self::assertSame([], $driver->failed('q'));
     }
 
     private function driver(): RedisDriver

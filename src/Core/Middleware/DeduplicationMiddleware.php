@@ -8,6 +8,7 @@ use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
 use KaririCode\AsyncPrimitives\Core\Clock\SystemClock;
 use KaririCode\Queue\Contract\JobMiddleware;
 use KaririCode\Queue\Core\JobEnvelope;
+use KaririCode\Queue\Core\QueueMetrics;
 use Psr\Clock\ClockInterface;
 
 /**
@@ -76,7 +77,7 @@ final class DeduplicationMiddleware implements JobMiddleware
         $this->prune($this->seconds());
 
         if (isset($this->inFlight[$key]) || isset($this->completed[$key])) {
-            $this->metrics?->increment('queue.job.deduplicated');
+            QueueMetrics::wrap($this->metrics)?->increment('queue.job.deduplicated');
 
             return;
         }

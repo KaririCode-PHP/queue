@@ -5,7 +5,7 @@
 **Status:** Normative
 **Implements:** ARFA 1.3 P1 (Immutable State), P2 (Reactive Flow), P3
 (Adaptive Context), P4 (Protocol Agnosticism), P5 (Observability); ADR-001
-to ADR-020
+to ADR-022
 
 This specification replaces the 2026-09-30 draft. The key words MUST, MUST
 NOT, SHOULD and MAY are used as in RFC 2119.
@@ -14,13 +14,14 @@ NOT, SHOULD and MAY are used as in RFC 2119.
 
 kariricode/queue moves jobs from the code that dispatches them to workers
 that run them later: a `JobQueue` dispatches and processes, drivers keep the
-jobs (in memory, in Redis, or nowhere), a middleware pipeline wraps each
+jobs (in memory, in Redis, in PostgreSQL, or nowhere), a middleware pipeline wraps each
 run, and three workers poll: one job at a time, several in fibers, or on an
-event loop. Delivery on Redis is at least once. Failed jobs are retried with
+event loop. Delivery on Redis and PostgreSQL is at least once. Failed jobs are retried with
 a backoff, and jobs that cannot succeed go to a dead-letter queue.
 
-The package holds no static state. Time comes from the driver's PSR-20
-clock, durations from `hrtime()`, randomness from `Random\Randomizer`.
+The package holds no static state. Envelope timestamps come from the driver's
+PSR-20 clock. Redis TIME controls Redis scheduling and lease expiry. Local
+durations use `hrtime()`. Each Redis reservation uses 16 bytes from `Random\Randomizer`.
 
 ## 2. Types
 
@@ -36,19 +37,25 @@ clock, durations from `hrtime()`, randomness from `Random\Randomizer`.
 | `Contract` | `ObservableWorker` | `Stoppable` plus `$workerId`, `$processedCount`, `$failedCount` |
 | `Contract` | `Worker` | `ObservableWorker` plus a blocking `run(int $maxJobs = 0)` (§9) |
 | `Contract` | `WorkerEventHandler` | Lifecycle callbacks (§12.2) |
+| `Contract` | `Inbox` | Transactional receipt and business effect |
+| `ValueObject` | `InboxKey` | Tenant, consumer, operation and business identity |
+| `Contract` | `LeaseHeartbeat` | Cooperative ownership checks (§7.3) |
 | `Contract` | `ContextPropagator` | `capture()` and `restore()` of context headers (§10) |
+| `Core\Worker` | `FiberContext` | Per-Fiber headers and typed values in strict mode |
 | `Core` | `JobQueue` | Dispatch, processing, retries, dead letters (§4, §5) |
 | `Core` | `JobEnvelope` | A job with its identity, schedule and history (§3.2) |
 | `Core` | `JobIdentifier` | An RFC 9562 UUIDv7 (§3.3) |
 | `Core` | `JobIdentifierSequence` | Monotonic UUIDv7 issuance, one per `JobQueue` (§3.3) |
+| `Core` | `QueueMetrics` | Internal adapter for best-effort metric writes (§12) |
 | `Core` | `JobResult` | Outcome of one run: success, duration, error |
 | `Core` | `DispatchedBatch` | Batch id, queue and envelopes of `dispatchBatch()` |
 | `Core` | `BatchProgress` | Total, completed, failed, cancelled, pending, finished (§7.4) |
 | `Core` | `QueueStatus` | Pending, processing, failed and total at an instant |
 | `Core\Driver` | `MemoryDriver` | Jobs in process memory (§7.2) |
 | `Core\Driver` | `NullDriver` | Accepts and counts pushes, keeps nothing (§7.2) |
+| `Core\Driver` | `PostgresDriver`, `PostgresDriverOptions`, internal `PostgresSession` | PostgreSQL claims and lease policy (§7.6) |
 | `Core\Driver` | `RedisDriver` | Lease-based at-least-once delivery on ext-redis (§7.3) |
-| `Core\Driver` | `RedisDriverOptions` | Key prefix, lease, batch lifetime |
+| `Core\Driver` | `RedisDriverOptions` | Key prefix, lease, batch lifetime, optional heartbeat |
 | `Core\Middleware` | `TimeoutMiddleware`, `RetryMiddleware`, `DeduplicationMiddleware`, `LoggingMiddleware` | §6 |
 | `Core\Serializer` | `JsonJobSerializer`, `PhpJobSerializer`, `SignedJobSerializer`, `UnserializeGuard` | §8 |
 | `Core\Worker` | `QueueWorker`, `FiberQueueWorker` | §9.2, §9.3 |
@@ -62,6 +69,7 @@ clock, durations from `hrtime()`, randomness from `Random\Randomizer`.
 | `Exception` | `QuCode` | The codes of block 4000–4099, prefix QU (§14) |
 | `Exception` | `QueueException` and five interfaces that keep the 5.x names of the failures | §14 |
 | `Exception` | seventeen final exceptions, one per code | §14 |
+| `Integration` | `OutboxPublisher`, `OutboxJob`, `OutboxConsumer` | ORM relay to Redis or PostgreSQL and transactional inbox (§11) |
 | `Integration` | `EventLoopWorker` | Polling on event-loop timers (§9.4) |
 | `Integration` | `CancellationBridge` | Stops a `Stoppable` when a token is cancelled (§11) |
 | `Integration` | `PromiseDispatcher` | Dispatch that returns a promise (§11) |
@@ -98,6 +106,7 @@ closures, resources or connections.
 | `processedAt`, `failedAt`, `failReason` | Its history | null |
 | `stamps` | `array<string, mixed>` for middleware (`timeout`, `dedup_key`) | `[]` |
 | `context` | `array<string, string>` headers (§10) | `[]` |
+| `leaseReceipt` | Opaque reservation identity, cleared before backend serialization | null |
 
 `canRetry()` is true for a `Failed` envelope whose `attempts` is at most
 `maxRetries`: a job runs at most `maxRetries + 1` times.
@@ -159,9 +168,10 @@ follows:
    registered for the job's class. No handler throws
    `UnprocessableJobException` 4020.
 4. On success the driver acknowledges the job and `processEnvelope()`
-   returns `JobResult::success()`.
-5. On a throwable it returns `JobResult::failure()` and handles the failure
-   (§5.2). `processEnvelope()` never throws.
+   returns `JobResult::success()` only after a confirmed ACK.
+5. A handler or middleware failure returns `JobResult::failure()` (§5.2).
+   An ACK exception after a successful handler returns `JobResult::uncertain()`
+   and MUST NOT emit the normal completion event.
 
 Workers clear the context storage after each job (§10).
 
@@ -184,13 +194,14 @@ No backend fault escapes `processNext()`:
 | Fault | Effect | Metric |
 |---|---|---|
 | `pop()` throws | `tryPop()` returns `null`: the worker backs off | `queue.driver.pop_error` |
-| `acknowledge()` throws | the job stays successful | `queue.driver.ack_error` |
+| `acknowledge()` throws | handlerSucceeded=true, success=false, ack_uncertain | `queue.driver.ack_error` |
 | the retry push throws | the job goes to the dead-letter queue | `queue.driver.push_error` |
 | the dead-letter write throws | counted | `queue.driver.dead_letter_error` |
 | a lifecycle listener throws | ignored | `queue.events.listener_error` |
 
-With `RedisDriver`, a job whose acknowledgement or dead-letter write was
-lost is still reserved and returns after its lease.
+An unconfirmed write may already have taken effect. If the Redis reservation
+remains live, the job can return after its lease expires. Consumers SHOULD
+use a transactional Inbox for non-idempotent effects.
 
 ## 6. Middleware (ADR-004)
 
@@ -240,10 +251,10 @@ The defaults of the optional arguments are part of the contract
 (`pop($queue, 0)`, `peek($queue, 50, 0)`, `failed($queue, 50)`) and every
 built-in driver keeps them.
 
-| Capability | `MemoryDriver` | `RedisDriver` | `NullDriver` |
-|---|---|---|---|
-| `Priority`, `DelayedDispatch`, `AtomicBatch`, `DeadLetterQueue`, `Acknowledgment` | yes | yes | no |
-| `BlockingPop` | no | no | no |
+| Capability | `MemoryDriver` | `RedisDriver` | `PostgresDriver` | `NullDriver` |
+|---|---|---|---|---|
+| `Priority`, `DelayedDispatch`, `AtomicBatch`, `DeadLetterQueue`, `Acknowledgment` | yes | yes | yes | no |
+| `BlockingPop` | no | no | yes | no |
 
 ### 7.2 MemoryDriver and NullDriver
 
@@ -267,13 +278,16 @@ nothing.
   default) and its delivery is counted. Each redelivery after an expired
   lease counts as a spent attempt; the first delivery never does. A job
   whose budget is spent that way is dead-lettered without running.
-- `push()` puts the job in exactly one of `ready` and `delayed`, ends any
-  reservation of the same id and resets its delivery count.
-- `push()`, `pushBatch()`, `flush()`, `size()`, `status()` and the
-  quarantine run in one `MULTI`/`EXEC` each. Payloads are encoded before
-  `MULTI`; a command that fails inside it discards the transaction; an
-  `EXEC` without replies throws `DriverFailureException` 4017 with the
-  reason Redis gave, which is then cleared.
+- A retry through `push()` MUST present the current unexpired receipt.
+  A successful push indexes the job in exactly one of `ready` and `delayed`
+  and resets its delivery count.
+- `push()` and `pushBatch()` encode all payloads before MULTI. One Lua
+  command validates key types, batch totals and ownership before writing.
+  `flush()`, `size()` and `status()` also use MULTI/EXEC. A local error while
+  queueing commands triggers DISCARD. A failed EXEC reply raises 4017.
+  Redis cannot roll back earlier writes on execution errors. Use
+  `reconcile()` to scan both directions between payloads and indices.
+- Quarantine, release and renewal verify the receipt and deadline in Lua.
 - `acknowledge()`, `fail()`, `remove()`, `move()` and `retryFailed()` are
   Lua scripts; a script Redis rejects throws 4015.
 - A payload that does not decode moves to `poison`, and `pop()` throws 4011
@@ -283,8 +297,12 @@ nothing.
   `fail()`), 4011 (pop), 4012 (acknowledge) or 4014 (everything else), with
   the `RedisException` chained.
 - The `\Redis` connection MUST be connected and authenticated before the
-  first call. `leaseSeconds` MUST exceed the longest job. Delays and leases
-  use the client clock: worker hosts SHOULD be NTP-synchronised.
+  first call. Redis TIME governs delay and lease expiry. The client clock
+  supplies envelope timestamps. Each pop binds a fresh opaque receipt.
+  A stale ACK, fail, release, renewal or retry MUST NOT change state.
+  If heartbeat is enabled, the first cooperative resume at or after each
+  third of the lease extends it. Keep blocking sections shorter than the lease.
+  Drain all old consumers and producers before switching writers.
 
 ### 7.4 Inspection and batch progress (ADR-014)
 
@@ -294,8 +312,7 @@ nothing.
   4001.
 - `find()` sees waiting and reserved jobs; `remove()` removes a waiting job
   and counts a batch member as cancelled; `move()` moves a waiting job to
-  another queue and refuses batch members; `retryFailed()` puts a dead letter
-  back in line before removing it from the dead-letter list.
+  another queue and refuses batch members; `retryFailed()` atomically transfers the exact dead letter to ready and decrements the failed batch count on Redis.
 - Batch progress is counted by the driver, once per job, in the same atomic
   step that settles it. `BatchProgress` refuses counts that do not add up
   (`MalformedPayloadException` 4016).
@@ -308,6 +325,26 @@ attempt returns `null` without touching the inner driver and is counted as
 `queue.rate_limited`; the job keeps its place and its attempts. Every other
 operation and the clock go to the inner driver; the name is the inner name
 plus `+rate-limited`.
+
+### 7.6 PostgreSQL (ADR-023)
+
+Use resources/postgresql.sql and a dedicated session outside application
+transactions. A batch of fresh jobs MUST commit together with its counters.
+A duplicate live identifier within a queue rejects the insert. A retry of a
+reserved job goes through push with its receipt. A claim MUST skip locked rows,
+choose by priority and position among eligible rows and issue a fresh receipt.
+Database time controls delays and expiry. Redelivery spends an attempt. The
+driver checks ownership and the deadline after acquiring the lock. Settlement,
+DLQ replay and their counter changes MUST commit together. Unreadable rows
+enter quarantine, included in status failures and excluded from replay.
+Flush deletes waiting and reserved jobs, returns the waiting count and leaves
+historical counters, dead letters and quarantine intact.
+
+Timed pop subscribes before checking the table. Notifications only wake
+consumers. Recheck periodically even without notifications (default 250 ms).
+A timeout limits waiting for notifications. Bound SQL and network time
+separately. The optional heartbeat runs cooperatively at one third of the
+lease (default lease 300 seconds). A blocked thread cannot renew.
 
 ## 8. Serialization (ADR-010)
 
@@ -346,6 +383,7 @@ plus `+rate-limited`.
 | `workerBackoffMultiplier` | 1.5 | ≥ 1 |
 | `workerConcurrency` | 4 | ≥ 1 |
 | `workerDrainTimeoutSeconds` | 30.0 | ≥ 0 |
+| `multiTenant` | false | strict FiberContext validation when true |
 
 All workers poll the same way: after a job they poll again at once; while
 the queue is empty they wait `workerMinSleepMs`, multiplied by
@@ -395,6 +433,13 @@ dispatches pending signals first.
 
 ## 10. Context propagation (ADR-016)
 
+With multiTenant enabled on the queue or Fiber worker, construction MUST
+reject missing, shared or mismatched storage and propagation. Use the same
+FiberContext instance for both. Missing tenant_id or correlation_id prevents
+execution and sends that job to the dead letter queue. The worker MUST
+check the PHP heap before every reservation and admit at most the number
+of slots free at the beginning of that cycle.
+
 With a `ContextPropagator` in `QueueTelemetry`, `dispatch()` and
 `dispatchBatch()` store `capture()`'s headers in the envelope, and
 `processEnvelope()` calls `restore()` with them before the job runs. With a
@@ -412,13 +457,34 @@ keeps one context per fiber.
 | `PromiseDispatcher($queue, $loop)` | kariricode/async | `dispatch()` and `dispatchBatch()` on the loop's next tick; the promise resolves with what was dispatched, or rejects with the failure; it reports the enqueueing, never the job's outcome |
 | `RateLimitedDriver` | a `Resilience\RateLimiter` (kariricode/rate-limiter) | §7.5 |
 | `EventDispatchBridge($dispatcher)` | psr/event-dispatcher | §12.3 |
+| `PostgresDriver` | ext-pdo_pgsql | §7.6 |
 | `RedisDriver` | ext-redis | §7.3 |
 
 Using a class without its package fails with PHP's class-not-found error.
 
+### 11.1 ORM relay (ADR-022)
+
+The optional publisher MUST reject unknown event types, malformed events and
+inconsistent row identities before writing. Nonblank eventId, eventType,
+tenantId and correlationId are required. Only configured routes determine
+the destination. The publisher MUST propagate dispatch failures to the relay.
+The ORM controls source retries and publication state.
+
+Each publication has its own transport ID. The consumer MUST match both
+context headers and the configured event type before invoking Inbox::once.
+The receipt key is (tenantId, consumer, eventType, eventId). Failed business
+transactions MUST roll back the receipt and propagate the error to the queue.
+A previously committed receipt is a successful no-op.
+
 ## 12. Observability
 
 ### 12.1 Metrics
+
+Metric writes are best-effort. A collector exception MUST NOT change the
+outcome of a push, retry, dead letter or ACK. After a successful handler,
+JobQueue samples the elapsed time before attempting the ACK and reports
+handler success and duration after the ACK attempt, including when the
+outcome is uncertain. A failed sample is dropped independently.
 
 Through async-primitives' `MetricsCollector`, latencies in milliseconds:
 
@@ -429,6 +495,7 @@ Through async-primitives' `MetricsCollector`, latencies in milliseconds:
 | `queue.dispatch.duration`, `queue.job.duration` | latency | `JobQueue` |
 | `queue.job.completed`, `queue.job.failed`, `queue.job.retried`, `queue.job.dead_letter`, `queue.job.permanent_failure` | counter | `JobQueue` |
 | `queue.driver.pop_error`, `queue.driver.ack_error`, `queue.driver.push_error`, `queue.driver.dead_letter_error`, `queue.events.listener_error` | counter | `JobQueue` |
+| `queue.job.handler_succeeded`, `queue.job.ack_confirmed`, `queue.job.ack_uncertain` | counter | `JobQueue` |
 | `queue.job.timeout_overrun` | counter | `TimeoutMiddleware` |
 | `queue.job.deduplicated` | counter | `DeduplicationMiddleware` |
 | `queue.rate_limited` | counter | `RateLimitedDriver` |
@@ -510,14 +577,14 @@ keep their codes, async-primitives' `TimeoutException` and
 
 ## 15. Limits
 
-- **At least once.** On Redis a job can run twice after its lease expires;
+- **At least once.** On Redis or PostgreSQL a job can run twice after its lease expires;
   handlers SHOULD be idempotent.
-- **Polling.** No driver blocks on pop; workers poll with backoff.
+- **Polling.** Stock workers poll with backoff. Only PostgreSQL offers a timed wait.
 - **Deduplication** is per process; across processes it needs a lock at
   dispatch, which this package does not provide.
 - **Cooperative fibers.** A job that blocks without cooperating holds every
   fiber of its worker; hard timeouts need ext-pcntl and no fiber.
-- **Brokers.** Drivers exist for memory and Redis only; AMQP, SQS and Redis
+- **Brokers.** Drivers exist for memory, Redis and PostgreSQL; AMQP, SQS and Redis
   Streams are not provided.
 - **Key rotation.** A signed payload verifies with one key; rotating it
   requires draining the queue.

@@ -6,9 +6,11 @@ namespace KaririCode\Queue\Integration;
 
 use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
 use KaririCode\Contract\Resilience\RateLimiter;
+use KaririCode\Queue\Contract\LeaseHeartbeat;
 use KaririCode\Queue\Contract\QueueDriver;
 use KaririCode\Queue\Core\BatchProgress;
 use KaririCode\Queue\Core\JobEnvelope;
+use KaririCode\Queue\Core\QueueMetrics;
 use KaririCode\Queue\Core\QueueStatus;
 use KaririCode\Queue\Enum\DriverCapability;
 use Psr\Clock\ClockInterface;
@@ -62,7 +64,7 @@ use Psr\Clock\ClockInterface;
  *
  * @api
  */
-final class RateLimitedDriver implements QueueDriver
+final class RateLimitedDriver implements QueueDriver, LeaseHeartbeat
 {
     public function __construct(
         private readonly QueueDriver $inner,
@@ -95,12 +97,20 @@ final class RateLimitedDriver implements QueueDriver
         $decision = $this->limiter->attempt($this->keyPrefix . $queueName);
 
         if (!$decision->allowed) {
-            $this->metrics?->increment('queue.rate_limited');
+            QueueMetrics::wrap($this->metrics)?->increment('queue.rate_limited');
 
             return null;
         }
 
         return $this->inner->pop($queueName, $timeoutSeconds);
+    }
+
+    #[\Override]
+    public function heartbeat(string $queueName, JobEnvelope $envelope): void
+    {
+        if ($this->inner instanceof LeaseHeartbeat) {
+            $this->inner->heartbeat($queueName, $envelope);
+        }
     }
 
     #[\Override]

@@ -61,4 +61,15 @@ final class OperationFailedException extends RuntimeException implements DriverF
 
         return $failure;
     }
+
+    public private(set) ?string $reason = null;
+
+    public static function staleLease(string $queueName): self
+    {
+        $failure = new self('The delivery no longer owns an unexpired reservation.');
+        $failure->operation = 'lease';
+        $failure->queueName = $queueName;
+        $failure->reason = 'STALE_LEASE';
+        return $failure;
+    }
 }

@@ -10,6 +10,7 @@ use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobIdentifierSequence;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Tests\Fixture\ManualClock;
+use KaririCode\Queue\Tests\Fixture\RequiresProgress;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
@@ -24,6 +25,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(JobIdentifierSequence::class)]
 final class RedisFifoTest extends TestCase
 {
+    use RequiresProgress;
+
     private \Redis $redis;
 
     private string $prefix;

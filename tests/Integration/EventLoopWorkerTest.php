@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Integration;
 
+use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
 use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
 use KaririCode\EventLoop\Contract\EventLoop;
 use KaririCode\EventLoop\Core\Cancellation\CancellationSource;
@@ -26,6 +27,21 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(EventLoopWorker::class)]
 final class EventLoopWorkerTest extends TestCase
 {
+    #[Test]
+    public function collectorFailureDoesNotLeaveAnUnscheduledWorker(): void
+    {
+        $loop = new LoopDriver();
+        [$driver, $queue] = $this->queue(1);
+        $metrics = $this->createMock(MetricsCollector::class);
+        $metrics->expects(self::exactly(2))->method('increment')->willThrowException(new \RuntimeException('counter offline'));
+        $metrics->expects(self::once())->method('gauge')->willThrowException(new \RuntimeException('gauge offline'));
+        $worker = new EventLoopWorker($loop, $queue, telemetry: new QueueTelemetry(metrics: $metrics));
+        $worker->start(maxJobs: 1);
+        $this->runLoop($loop);
+        self::assertFalse($worker->isRunning());
+        self::assertCount(1, $driver->acknowledged);
+    }
+
     #[Test]
     public function processesJobsThenReleasesTheLoop(): void
     {

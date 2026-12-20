@@ -10,6 +10,7 @@ use KaririCode\Queue\Core\Worker\QueueWorker;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
 use KaririCode\Queue\Tests\Fixture\InMemoryContextStorage;
 use KaririCode\Queue\Tests\Fixture\RecordingEvents;
+use KaririCode\Queue\Tests\Fixture\RequiresProgress;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\Tests\Fixture\ZeroBackoff;
@@ -23,6 +24,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(QueueWorker::class)]
 final class QueueWorkerTest extends TestCase
 {
+    use RequiresProgress;
+
     #[Test]
     public function runStopsAfterMaxJobs(): void
     {
@@ -59,7 +62,9 @@ final class QueueWorkerTest extends TestCase
         });
         $worker = $this->worker($manager);
 
-        $worker->run();
+        // A broken stop must be observable as a second delivery, even without pcntl.
+        // The unlimited run is exercised separately in withoutALimitTheWorkerRunsUntilStopped.
+        $worker->run(maxJobs: 2);
 
         self::assertSame(1, $handler->calls);
         self::assertSame(2, $driver->size('default'));

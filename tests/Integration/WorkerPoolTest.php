@@ -33,10 +33,16 @@ final class WorkerPoolTest extends TestCase
         $loop = new LoopDriver();
         $pool = new WorkerPool();
         $handled = 0;
+        $activeAfterStop = null;
         $manager = new JobQueue(new FaultyDriver());
-        $manager->registerHandler(SampleJob::class, new ScriptedHandler(onHandle: static function () use ($pool, &$handled): void {
+        $manager->registerHandler(SampleJob::class, new ScriptedHandler(onHandle: static function () use ($pool, $loop, &$handled, &$activeAfterStop): void {
             if (++$handled === 2) {
                 $pool->stopAll();
+                $activeAfterStop = $pool->runningCount;
+                if ($activeAfterStop !== 0) {
+                    // Report the broken stop outside the handler instead of polling forever.
+                    $loop->stop();
+                }
             }
         }));
         $manager->dispatch(new SampleJob(), new DispatchOptions(queue: 'mail'));
@@ -53,6 +59,7 @@ final class WorkerPoolTest extends TestCase
         $loop->run();
 
         self::assertSame(2, $handled);
+        self::assertSame(0, $activeAfterStop, 'stopAll must stop every worker before returning');
         self::assertSame(2, $pool->workerCount);
         self::assertSame(0, $pool->runningCount);
         self::assertSame(2, $pool->totalProcessed);

@@ -374,6 +374,39 @@ final class PostgresDriverTest extends QueueInspectorContractTestCase
     }
 
     #[Test]
+    public function nonBlockingClaimNeverInstallsAListener(): void
+    {
+        $session = new PostgresSession($this->db, 10);
+        $calls = 0;
+        $result = $session->wait('orders', 0, function () use (&$calls): array {
+            ++$calls;
+            $statement = $this->db->query('SELECT pg_listening_channels()');
+            self::assertNotFalse($statement);
+            self::assertSame([], $statement->fetchAll());
+            return ['found'];
+        });
+        self::assertSame(['found'], $result);
+        self::assertSame(1, $calls);
+    }
+
+    #[Test]
+    public function notificationWaitIsBoundedByTheRemainingClaimBudget(): void
+    {
+        // Observe the timeout passed to libpq without blocking the suite for two minutes.
+        $db = $this->createMock(Pgsql::class);
+        $db->expects(self::once())->method('getNotify')->with(
+            \PDO::FETCH_ASSOC,
+            self::logicalAnd(self::greaterThan(119_000), self::lessThanOrEqual(120_000)),
+        )->willReturn(false);
+        $session = new PostgresSession($db, 180_000);
+        $calls = 0;
+        $result = $session->wait('orders', 120, static function () use (&$calls): ?array {
+            return ++$calls === 1 ? null : ['found'];
+        });
+        self::assertSame(['found'], $result);
+    }
+
+    #[Test]
     public function waitSubscribesBeforeTheFirstClaimAndRechecksWithoutANotification(): void
     {
         $session = new PostgresSession($this->db, 10);

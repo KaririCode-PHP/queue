@@ -90,6 +90,17 @@ final class JobQueueTest extends TestCase
     }
 
     #[Test]
+    public function aFailedCounterDoesNotSuppressTheBatchGauge(): void
+    {
+        $metrics = $this->createMock(MetricsCollector::class);
+        $metrics->expects(self::once())->method('increment')->with('queue.batch_dispatched')->willThrowException(new \RuntimeException());
+        $metrics->expects(self::once())->method('gauge')->with('queue.batch_size', 2);
+        $queue = new JobQueue($this->driver, telemetry: new QueueTelemetry(metrics: $metrics));
+        $queue->dispatchBatch([new SampleJob(), new SampleJob()]);
+        self::assertSame(2, $this->driver->size('default'));
+    }
+
+    #[Test]
     public function metricsCannotInterruptDispatchOrChangeTheAckOutcome(): void
     {
         $queue = $this->queueWithBrokenMetrics();
@@ -267,6 +278,7 @@ final class JobQueueTest extends TestCase
 
         self::assertFalse($result?->success);
         self::assertSame(1, self::counter($this->metrics, 'queue.driver.dead_letter_error'));
+        self::assertSame(0, self::counter($this->metrics, 'queue.job.dead_letter'));
     }
 
     #[Test]
@@ -279,6 +291,7 @@ final class JobQueueTest extends TestCase
         $this->manager->processNext();
 
         self::assertSame(1, self::counter($this->metrics, 'queue.driver.push_error'));
+        self::assertSame(0, self::counter($this->metrics, 'queue.job.retried'));
         self::assertCount(1, $this->driver->deadLettered);
     }
 

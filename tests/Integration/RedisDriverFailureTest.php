@@ -8,6 +8,7 @@ use KaririCode\Queue\Core\Driver\RedisDriver;
 use KaririCode\Queue\Core\Driver\RedisDriverOptions;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobIdentifier;
+use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
 use KaririCode\Queue\Core\Serializer\SignedJobSerializer;
 use KaririCode\Queue\Enum\DriverCapability;
@@ -18,10 +19,13 @@ use KaririCode\Queue\Exception\PushFailedException;
 use KaririCode\Queue\Exception\ScriptFailedException;
 use KaririCode\Queue\Exception\SerializerMisuseException;
 use KaririCode\Queue\Exception\TransactionFailedException;
+use KaririCode\Queue\Tests\Fixture\RecordingEvents;
 use KaririCode\Queue\Tests\Fixture\RequiresProgress;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
+use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\Tests\Fixture\ScriptedRedis;
 use KaririCode\Queue\Tests\Fixture\UnencodableJob;
+use KaririCode\Queue\ValueObject\QueueTelemetry;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -70,6 +74,30 @@ final class RedisDriverFailureTest extends TestCase
                 $this->redis->del($keys);
             }
         }
+    }
+
+    #[Test]
+    public function aLostAckResponseIsUncertainEvenAfterRedisSettledTheBatch(): void
+    {
+        $driver = $this->driver();
+        $events = new RecordingEvents();
+        $queue = new JobQueue($driver, telemetry: new QueueTelemetry(events: $events));
+        $handler = new ScriptedHandler(onHandle: function (): void {
+            $this->redis->loseNextEvalReply = true;
+        });
+        $queue->registerHandler(SampleJob::class, $handler);
+        $batch = $queue->dispatchBatch([new SampleJob()]);
+        $result = $queue->processNext();
+        self::assertNotNull($result);
+        self::assertTrue($result->handlerSucceeded);
+        self::assertFalse($result->success);
+        self::assertSame('ack_uncertain', $result->ackStatus);
+        self::assertInstanceOf(AcknowledgeFailedException::class, $result->exception);
+        self::assertNotContains('processed', $events->calls);
+        self::assertSame(1, $queue->batch($batch->id)?->completed);
+        self::assertSame(0, $queue->status()->total);
+        self::assertNull($queue->processNext());
+        self::assertSame(1, $handler->calls);
     }
 
     #[Test]

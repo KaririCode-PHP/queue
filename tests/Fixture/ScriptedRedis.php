@@ -22,6 +22,8 @@ final class ScriptedRedis extends \Redis
 
     public bool $failEval = false;
 
+    public bool $loseNextEvalReply = false;
+
     /** @var array<array-key, mixed>|null */
     public ?array $evalReply = null;
 
@@ -74,7 +76,13 @@ final class ScriptedRedis extends \Redis
             throw new \RedisException('Connection reset by peer');
         }
 
-        return parent::eval($script, $args, $num_keys);
+        $reply = parent::eval($script, $args, $num_keys);
+        if ($this->loseNextEvalReply) {
+            $this->loseNextEvalReply = false;
+            throw new \RedisException('Connection reset after script execution');
+        }
+
+        return $reply;
     }
 
     #[\Override]

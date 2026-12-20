@@ -14,6 +14,7 @@ use KaririCode\Queue\Core\Middleware\RetryMiddleware;
 use KaririCode\Queue\Enum\JobPriority;
 use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Exception\DriverFailureException;
+use KaririCode\Queue\Exception\InvalidConfigurationException;
 use KaririCode\Queue\Exception\PushFailedException;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
 use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
@@ -44,6 +45,20 @@ final class JobQueueTest extends TestCase
         $this->driver = new FaultyDriver();
         $this->metrics = new InMemoryMetricsCollector();
         $this->manager = new JobQueue($this->driver, telemetry: new QueueTelemetry(metrics: $this->metrics), backoff: new ZeroBackoff());
+    }
+
+    #[Test]
+    public function eitherSideCanRequireIsolatedFiberStorage(): void
+    {
+        foreach ([[true, false], [false, true], [true, true]] as [$queueStrict, $workerStrict]) {
+            $queue = new JobQueue($this->driver, new QueueConfiguration(multiTenant: $queueStrict));
+            try {
+                $queue->verifyFiberContext($workerStrict, null);
+                self::fail('strict mode was bypassed');
+            } catch (InvalidConfigurationException $failure) {
+                self::assertSame('context', $failure->setting);
+            }
+        }
     }
 
     #[Test]

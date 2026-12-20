@@ -16,6 +16,7 @@ use KaririCode\Queue\Exception\TransactionFailedException;
 use KaririCode\Queue\Integration\OutboxConsumer;
 use KaririCode\Queue\Integration\OutboxJob;
 use KaririCode\Queue\Integration\OutboxPublisher;
+use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\InboxKey;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -61,6 +62,26 @@ final class OutboxBridgeTest extends TestCase
     private function publisher(): OutboxPublisher
     {
         return new OutboxPublisher($this->driver, ['paid' => new DispatchOptions(queue: 'billing', maxRetries: 0)]);
+    }
+
+    #[Test]
+    public function whitespaceCannotNameAnEventRoute(): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        new OutboxPublisher($this->driver, [" \t " => new DispatchOptions(queue: 'billing')]);
+    }
+
+    #[Test]
+    public function aForeignJobCannotUseAnAuthenticatedOutboxEnvelope(): void
+    {
+        $this->publisher()->publish('e1', 'paid', self::JSON);
+        $envelope = $this->driver->pop('billing');
+        self::assertNotNull($envelope);
+        $inbox = $this->createMock(Inbox::class);
+        $inbox->expects(self::never())->method('once');
+        $consumer = new OutboxConsumer($inbox, 'ledger', ['paid' => static function (OutboxJob $job): void {}]);
+        $this->expectException(PermanentFailureException::class);
+        $consumer->handle(new SampleJob(), $envelope);
     }
 
     #[Test]

@@ -35,6 +35,17 @@ final class FiberQueueWorkerTest extends TestCase
     use ReadsMetrics;
 
     #[Test]
+    public function aRunBudgetSmallerThanOneAdmissionCycleLeavesTheExcessQueued(): void
+    {
+        [$driver, $queue] = $this->queue(5);
+        $worker = new FiberQueueWorker($queue, new QueueConfiguration(workerConcurrency: 4));
+        $worker->run(maxJobs: 2);
+        self::assertSame(2, $worker->processedCount);
+        self::assertSame(3, $driver->size('default'));
+        self::assertSame(0, $driver->status('default')->processing);
+    }
+
+    #[Test]
     public function aFailedRestoreClearsPriorHeadersAndTypedSlots(): void
     {
         $context = new FiberContext();

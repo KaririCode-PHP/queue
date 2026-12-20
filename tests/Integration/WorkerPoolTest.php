@@ -11,6 +11,7 @@ use KaririCode\Queue\Core\Worker\GracefulShutdown;
 use KaririCode\Queue\Core\Worker\WorkerPool;
 use KaririCode\Queue\Integration\EventLoopWorker;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
+use KaririCode\Queue\Tests\Fixture\IsolatesShutdownSignals;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\ValueObject\DispatchOptions;
@@ -24,6 +25,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(GracefulShutdown::class)]
 final class WorkerPoolTest extends TestCase
 {
+    use IsolatesShutdownSignals;
+
     #[Test]
     public function eventLoopWorkersOfSeveralQueuesShareOneLoopAndStopTogether(): void
     {
@@ -68,14 +71,10 @@ final class WorkerPoolTest extends TestCase
         $worker->start();
         $pool->registerSignalHandlers();
 
-        try {
-            posix_kill(posix_getpid(), \SIGTERM);
-            pcntl_signal_dispatch();
+        $this->signalSelf(\SIGTERM);
+        pcntl_signal_dispatch();
 
-            self::assertSame(0, $pool->runningCount);
-        } finally {
-            pcntl_signal(\SIGTERM, \SIG_DFL);
-        }
+        self::assertSame(0, $pool->runningCount);
     }
 
     #[RequiresFunction('posix_kill')]
@@ -93,14 +92,10 @@ final class WorkerPoolTest extends TestCase
         $worker->start();
         $pool->registerSignalHandlers();
 
-        try {
-            posix_kill(posix_getpid(), \SIGTERM);
-            pcntl_signal_dispatch();
+        $this->signalSelf(\SIGTERM);
+        pcntl_signal_dispatch();
 
-            self::assertSame(['the application'], $calls, 'the pool listened through the given handler');
-            self::assertSame(0, $pool->runningCount);
-        } finally {
-            pcntl_signal(\SIGTERM, \SIG_DFL);
-        }
+        self::assertSame(['the application'], $calls, 'the pool listened through the given handler');
+        self::assertSame(0, $pool->runningCount);
     }
 }

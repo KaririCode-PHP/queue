@@ -9,6 +9,7 @@ use KaririCode\Queue\Core\BatchProgress;
 use KaririCode\Queue\Core\Driver\RedisDriver;
 use KaririCode\Queue\Core\Driver\RedisDriverOptions;
 use KaririCode\Queue\Core\QueueStatus;
+use KaririCode\Queue\Tests\Fixture\RequiresProgress;
 use KaririCode\Queue\Tests\Unit\Core\Driver\QueueInspectorContractTestCase;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
@@ -22,6 +23,8 @@ use PHPUnit\Framework\Attributes\Test;
 #[CoversClass(QueueStatus::class)]
 final class RedisDriverInspectionTest extends QueueInspectorContractTestCase
 {
+    use RequiresProgress;
+
     private \Redis $redis;
 
     private string $prefix;

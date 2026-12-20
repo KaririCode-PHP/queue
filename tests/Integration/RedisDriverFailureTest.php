@@ -18,6 +18,7 @@ use KaririCode\Queue\Exception\PushFailedException;
 use KaririCode\Queue\Exception\ScriptFailedException;
 use KaririCode\Queue\Exception\SerializerMisuseException;
 use KaririCode\Queue\Exception\TransactionFailedException;
+use KaririCode\Queue\Tests\Fixture\RequiresProgress;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedRedis;
 use KaririCode\Queue\Tests\Fixture\UnencodableJob;
@@ -33,6 +34,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(RedisDriver::class)]
 final class RedisDriverFailureTest extends TestCase
 {
+    use RequiresProgress;
+
     private ScriptedRedis $redis;
 
     private string $prefix;

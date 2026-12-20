@@ -529,4 +529,57 @@ final class PostgresDriverTest extends QueueInspectorContractTestCase
         $this->expectException(PopFailedException::class);
         $driver->pop('default');
     }
+
+    #[Test]
+    public function notificationFailureRollsBackInsertionAndMovement(): void
+    {
+        $driver = new PostgresDriver($this->db);
+        $queue = new JobQueue($driver);
+        $batch = $queue->dispatchBatch([new SampleJob()]);
+        $job = $queue->dispatch(new SampleJob(), new DispatchOptions(queue: 'source'));
+        // Resolve pg_notify to a failing function only in this private test schema
+        // and only on the queue connection. No server objects are changed.
+        $this->db->exec('CREATE FUNCTION ' . $this->schema . <<<'SQL'
+            .pg_notify(text, text) RETURNS void LANGUAGE plpgsql AS $body$
+            BEGIN
+                RAISE EXCEPTION 'notification unavailable' USING ERRCODE = 'P0001';
+            END;
+            $body$
+            SQL);
+        $this->db->exec('SET search_path TO ' . $this->schema . ', pg_catalog');
+        foreach ([
+            fn() => $driver->pushBatch('target', $batch->envelopes),
+            fn() => $driver->move($job->id->value, 'source', 'target'),
+        ] as $operation) {
+            try {
+                $operation();
+                self::fail('notification error was lost');
+            } catch (OperationFailedException $failure) {
+                self::assertSame('P0001', $failure->getPrevious()?->getCode());
+            }
+            self::assertFalse($this->db->inTransaction());
+            self::assertSame(0, $driver->size('target'));
+            self::assertNull($driver->batch('target', $batch->id));
+            self::assertSame(1, $driver->size('source'));
+        }
+    }
+
+    #[Test]
+    public function quarantineRollsBackIfItsBatchCounterCannotBeUpdated(): void
+    {
+        $driver = new PostgresDriver($this->db);
+        (new JobQueue($driver))->dispatchBatch([new SampleJob()]);
+        $this->db->exec("UPDATE kc_queue_jobs SET payload='!!!'");
+        $this->db->exec('DELETE FROM kc_queue_batches');
+        try {
+            $driver->pop('default');
+            self::fail('inconsistent batch');
+        } catch (OperationFailedException $failure) {
+            self::assertSame('batch', $failure->operation);
+        }
+        $status = $driver->status('default');
+        self::assertSame(1, $status->processing);
+        self::assertSame(0, $status->failed);
+        self::assertFalse($this->db->inTransaction());
+    }
 }

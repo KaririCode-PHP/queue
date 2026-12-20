@@ -10,6 +10,7 @@ use KaririCode\Queue\Core\Worker\FiberQueueWorker;
 use KaririCode\Queue\Core\Worker\QueueWorker;
 use KaririCode\Queue\Tests\Fixture\FaultyDriver;
 use KaririCode\Queue\Tests\Fixture\InMemoryContextStorage;
+use KaririCode\Queue\Tests\Fixture\RequiresProgress;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
@@ -22,6 +23,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(QueueWorker::class)]
 final class WorkerContextCleanupTest extends TestCase
 {
+    use RequiresProgress;
+
     #[Test]
     #[TestWith([false])]
     #[TestWith([true])]

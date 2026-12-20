@@ -46,6 +46,7 @@ durations use `hrtime()`. Each Redis reservation uses 16 bytes from `Random\Rand
 | `Core` | `JobEnvelope` | A job with its identity, schedule and history (§3.2) |
 | `Core` | `JobIdentifier` | An RFC 9562 UUIDv7 (§3.3) |
 | `Core` | `JobIdentifierSequence` | Monotonic UUIDv7 issuance, one per `JobQueue` (§3.3) |
+| `Core` | `QueueMetrics` | Internal adapter for best-effort metric writes (§12) |
 | `Core` | `JobResult` | Outcome of one run: success, duration, error |
 | `Core` | `DispatchedBatch` | Batch id, queue and envelopes of `dispatchBatch()` |
 | `Core` | `BatchProgress` | Total, completed, failed, cancelled, pending, finished (§7.4) |
@@ -478,6 +479,12 @@ A previously committed receipt is a successful no-op.
 ## 12. Observability
 
 ### 12.1 Metrics
+
+Metric writes are best-effort. A collector exception MUST NOT change the
+outcome of a push, retry, dead letter or ACK. After a successful handler,
+JobQueue samples the elapsed time before attempting the ACK and reports
+handler success and duration after the ACK attempt, including when the
+outcome is uncertain. A failed sample is dropped independently.
 
 Through async-primitives' `MetricsCollector`, latencies in milliseconds:
 

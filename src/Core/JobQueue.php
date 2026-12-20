@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace KaririCode\Queue\Core;
 
 use KaririCode\AsyncPrimitives\Contract\BackoffStrategy;
-use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
 use KaririCode\AsyncPrimitives\Core\Retry\ExponentialBackoff;
 use KaririCode\Contract\Context\ContextStorage;
 use KaririCode\Exception\Failure;
@@ -107,7 +106,7 @@ final class JobQueue
 
     private readonly BackoffStrategy $backoff;
     private readonly QueueConfiguration $config;
-    private readonly ?MetricsCollector $metrics;
+    private readonly ?QueueMetrics $metrics;
     private readonly ?WorkerEventHandler $events;
 
     private readonly ?ContextPropagator $propagator;
@@ -125,7 +124,7 @@ final class JobQueue
     ) {
         $this->identifiers = new JobIdentifierSequence();
         $this->config = $config ?? new QueueConfiguration();
-        $this->metrics = $telemetry?->metrics;
+        $this->metrics = QueueMetrics::wrap($telemetry?->metrics);
         $this->events = $telemetry?->events;
         $this->propagator = $telemetry?->propagator;
         $this->context = $telemetry?->context;
@@ -310,14 +309,20 @@ final class JobQueue
 
         $durationMs = self::elapsedMs($start);
 
-        $this->metrics?->increment('queue.job.handler_succeeded');
-        $this->metrics?->recordLatency('queue.job.duration', $durationMs);
+        // Do not spend the remaining lease on a potentially slow collector.
+        $ackError = null;
         try {
             $this->driver->acknowledge($queueName, $processing);
         } catch (\Throwable $error) {
+            $ackError = $error;
+        }
+
+        $this->metrics?->increment('queue.job.handler_succeeded');
+        $this->metrics?->recordLatency('queue.job.duration', $durationMs);
+        if ($ackError !== null) {
             $this->metrics?->increment('queue.driver.ack_error');
             $this->metrics?->increment('queue.job.ack_uncertain');
-            return JobResult::uncertain($durationMs, $error);
+            return JobResult::uncertain($durationMs, $ackError);
         }
         $this->metrics?->increment('queue.job.ack_confirmed');
         $this->metrics?->increment('queue.job.completed');
@@ -420,12 +425,14 @@ final class JobQueue
 
         try {
             $this->driver->push($queueName, $retrying);
-            $this->metrics?->increment('queue.job.retried');
-            $this->emit(static fn(WorkerEventHandler $events) => $events->onJobRetried($retrying, $delaySeconds));
         } catch (\Throwable) {
             $this->metrics?->increment('queue.driver.push_error');
             $this->moveToDeadLetter($queueName, $failed);
+            return;
         }
+
+        $this->metrics?->increment('queue.job.retried');
+        $this->emit(static fn(WorkerEventHandler $events) => $events->onJobRetried($retrying, $delaySeconds));
     }
 
     private function moveToDeadLetter(string $queueName, JobEnvelope $envelope): void
@@ -434,10 +441,12 @@ final class JobQueue
 
         try {
             $this->driver->fail(queueName: $queueName, envelope: $deadLetter, reason: $deadLetter->failReason ?? 'unknown');
-            $this->metrics?->increment('queue.job.dead_letter');
         } catch (\Throwable) {
             $this->metrics?->increment('queue.driver.dead_letter_error');
+            return;
         }
+
+        $this->metrics?->increment('queue.job.dead_letter');
     }
 
     /**

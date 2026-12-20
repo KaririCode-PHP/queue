@@ -3,10 +3,11 @@
 
 declare(strict_types=1);
 
+use KaririCode\AsyncPrimitives\Contract\{MetricsCollector, MetricsSnapshot};
 use KaririCode\Queue\Core\Driver\MemoryDriver;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Core\Worker\{FiberQueueWorker, QueueWorker};
-use KaririCode\Queue\ValueObject\{QueueConfiguration, DispatchOptions};
+use KaririCode\Queue\ValueObject\{QueueConfiguration, DispatchOptions, QueueTelemetry};
 
 require_once __DIR__ . '/bench-queue-common.php';
 
@@ -20,6 +21,40 @@ function probe(string $label, Closure $fn): void
 {
     echo json_encode([$label => runChild(fn() => isolatedKeys($fn))], JSON_THROW_ON_ERROR), "\n";
 }
+
+probe('collectorFailure', function (string $p) {
+    $db = broker();
+    $control = redisQueue($db, $p);
+    $envelope = $control->dispatch(new Probe(1));
+    $collector = new class implements MetricsCollector {
+        public int $faults = 0;
+        public function recordLatency(string $operation, float $durationMs): void
+        {
+            if ($operation === 'queue.job.duration') {
+                ++$this->faults;
+                throw new RuntimeException('collector offline');
+            }
+        }
+        public function increment(string $metric, int $delta = 1): void {}
+        public function gauge(string $metric, int|float $value): void {}
+        public function snapshot(): MetricsSnapshot { throw new LogicException('not used'); }
+    };
+    $queue = new JobQueue($control->driver, telemetry: new QueueTelemetry(metrics: $collector));
+    $effect = static function (int $i) use ($db, $p): void {
+        $db->hIncrBy($p . 'effects', (string) $i, 1);
+    };
+    handler($queue, $effect);
+    handler($control, $effect);
+    $result = $queue->processNext();
+    $reserved = $control->status()->processing;
+    // Advance any surviving lease without creating a new reservation.
+    $db->zAdd($p . '{default}:reserved', ['xx'], 0, $envelope->id->value);
+    $again = $control->processNext();
+    $effects = (int) $db->hGet($p . 'effects', '1');
+    check($collector->faults === 1 && $result?->ackStatus === 'ack_confirmed', 'collector interrupted ACK');
+    check($reserved === 0 && $again === null && $effects === 1 && $control->status()->total === 0, 'unexpected redelivery');
+    return ['faults' => $collector->faults, 'ack' => $result->ackStatus, 'reserved' => $reserved, 'effects' => $effects];
+});
 
 probe('expiredOwnership', function (string $p) {
     $a = redisQueue(broker(), $p);

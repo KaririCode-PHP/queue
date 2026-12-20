@@ -6,6 +6,12 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- JobQueue now attempts the ACK before reporting handler success. Metric
+  collector exceptions no longer interrupt dispatch, retries or settlement,
+  or mask an uncertain ACK.
+
 ## [6.1.0] — 2026-12-18
 
 ### Added

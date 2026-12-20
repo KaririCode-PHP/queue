@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Unit\Core\Worker;
 
+use KaririCode\AsyncPrimitives\Contract\BackoffStrategy;
 use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Core\Worker\FiberQueueWorker;
@@ -33,21 +34,44 @@ final class WorkerContextCleanupTest extends TestCase
         $driver = new FaultyDriver();
         (new JobQueue($driver))->dispatch(new SampleJob());
         $storage = new InMemoryContextStorage();
-        $failure = new \RuntimeException('telemetry unavailable');
         $metrics = $this->createMock(MetricsCollector::class);
-        $metrics->expects(self::once())->method('recordLatency')->with('queue.job.duration')->willThrowException($failure);
+        $metrics->expects(self::once())->method('recordLatency')->with('queue.job.duration')->willThrowException(new \RuntimeException('telemetry unavailable'));
         $queue = new JobQueue($driver, telemetry: new QueueTelemetry(metrics: $metrics, context: $storage));
         $handler = new ScriptedHandler(onHandle: static function () use ($storage): void {
             $storage->store(SampleJob::class, new SampleJob());
         });
         $queue->registerHandler(SampleJob::class, $handler);
         $worker = $fiber ? new FiberQueueWorker($queue) : new QueueWorker($queue);
+        $worker->run(maxJobs: 1);
+        self::assertSame(1, $worker->processedCount);
+        self::assertSame(0, $worker->failedCount);
+        self::assertCount(1, $driver->acknowledged);
+        self::assertSame(1, $handler->calls);
+        self::assertNull($storage->find(SampleJob::class));
+    }
+
+    #[Test]
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function anUnexpectedBackoffFailureStillClearsTheJobContext(bool $fiber): void
+    {
+        $driver = new FaultyDriver();
+        $storage = new InMemoryContextStorage();
+        $failure = new \RuntimeException('backoff unavailable');
+        $backoff = $this->createMock(BackoffStrategy::class);
+        $backoff->expects(self::once())->method('calculateDelay')->willThrowException($failure);
+        $queue = new JobQueue($driver, telemetry: new QueueTelemetry(context: $storage), backoff: $backoff);
+        $queue->registerHandler(SampleJob::class, new ScriptedHandler(failuresBeforeSuccess: 1, onHandle: static function () use ($storage): void {
+            $storage->store(SampleJob::class, new SampleJob());
+        }));
+        $queue->dispatch(new SampleJob());
+        $worker = $fiber ? new FiberQueueWorker($queue) : new QueueWorker($queue);
         try {
             $worker->run(maxJobs: 1);
         } catch (\RuntimeException $error) {
             self::assertSame($failure, $error);
         }
-        self::assertSame(1, $handler->calls);
+        self::assertSame([], $driver->acknowledged);
         self::assertNull($storage->find(SampleJob::class));
     }
 }

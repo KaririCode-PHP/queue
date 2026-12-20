@@ -173,6 +173,11 @@ On ACK failure `JobResult::$handlerSucceeded` is true, `success` is false and
 `ackStatus` is `ack_uncertain`. No completion event is emitted. Do not
 repeat the effect blindly. Use an inbox keyed by business identity.
 
+After the handler succeeds, JobQueue attempts the ACK before reporting
+handler success and duration. If a metrics collector throws, the queue
+drops that sample and preserves the delivery outcome. Collectors still
+run synchronously. Bound their I/O so they cannot stall a worker.
+
 The Redis driver uses a fresh receipt on each delivery. Drain old workers
 and stop old writers before updating. Mixed generations cannot enforce
 ownership. Use `RedisDriverOptions(heartbeat: true)` to check renewal on

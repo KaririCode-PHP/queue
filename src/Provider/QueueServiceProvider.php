@@ -17,6 +17,7 @@ use KaririCode\Queue\Core\Middleware\RetryMiddleware;
 use KaririCode\Queue\Core\Middleware\TimeoutMiddleware;
 use KaririCode\Queue\Core\Worker\QueueWorker;
 use KaririCode\Queue\Core\Worker\WorkerPool;
+use KaririCode\Queue\Exception\InvalidConfigurationException;
 use KaririCode\Queue\Integration\Console\QueueWorkCommand;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
@@ -72,7 +73,8 @@ final class QueueServiceProvider implements ServiceProvider
      * middleware, a QueueWorker factory, a WorkerPool singleton and the
      * QueueInspector (the queue's driver). The driver, telemetry and backoff
      * are taken from the container when bound (QueueDriver, QueueTelemetry,
-     * BackoffStrategy) and default otherwise. Only binds: nothing is
+     * BackoffStrategy) and default otherwise; an entry of another type is
+     * refused with InvalidConfigurationException. Only binds: nothing is
      * resolved until the services are requested.
      */
     #[\Override]
@@ -126,23 +128,25 @@ final class QueueServiceProvider implements ServiceProvider
     public function boot(): void {}
 
     /**
+     * The container's entry under $type, or null when it has none. An entry of
+     * another type is refused: falling back to a default would, for the driver,
+     * keep the jobs in this process instead of the backend that was bound.
+     *
      * @template T of object
      * @param class-string<T> $type
      * @return T|null
+     * @throws InvalidConfigurationException 4001 when the entry is not a $type
      */
     private static function find(BindableContainer $container, string $type): ?object
     {
-        return $container->has($type) ? self::ofType($container->get($type), $type) : null;
-    }
+        if (!$container->has($type)) {
+            return null;
+        }
 
-    /**
-     * @template T of object
-     * @param class-string<T> $type
-     * @return T|null
-     */
-    private static function ofType(mixed $candidate, string $type): ?object
-    {
-        return $candidate instanceof $type ? $candidate : null;
+        /** @var mixed $entry the container returns mixed; Psalm reports MixedAssignment for any mixed value, even one narrowed next (E-077) */
+        $entry = $container->get($type);
+
+        return $entry instanceof $type ? $entry : throw InvalidConfigurationException::bindingOfAnotherType(id: $type, givenType: get_debug_type($entry));
     }
 
     /**

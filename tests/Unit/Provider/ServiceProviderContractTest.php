@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Queue\Tests\Unit\Provider;
 
+use KaririCode\AsyncPrimitives\Contract\BackoffStrategy;
 use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
 use KaririCode\AsyncPrimitives\Core\Retry\FixedBackoff;
 use KaririCode\Contract\DI\ServiceProvider;
@@ -14,6 +15,7 @@ use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Core\Worker\QueueWorker;
 use KaririCode\Queue\Core\Worker\WorkerPool;
+use KaririCode\Queue\Exception\InvalidConfigurationException;
 use KaririCode\Queue\Provider\QueueServiceProvider;
 use KaririCode\Queue\Tests\Fixture\ArrayContainer;
 use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
@@ -24,6 +26,7 @@ use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -69,6 +72,34 @@ final class ServiceProviderContractTest extends TestCase
 
         self::assertSame('mail', $envelope->queueName);
         self::assertSame(1, $driver->size('mail'));
+    }
+
+    /** @return iterable<string, array{class-string}> */
+    public static function collaborators(): iterable
+    {
+        yield 'driver' => [QueueDriver::class];
+        yield 'configuration' => [QueueConfiguration::class];
+        yield 'telemetry' => [QueueTelemetry::class];
+        yield 'backoff' => [BackoffStrategy::class];
+    }
+
+    /** @param class-string $id */
+    #[Test]
+    #[DataProvider('collaborators')]
+    public function anEntryOfAnotherTypeIsRefusedInsteadOfReplacedByADefault(string $id): void
+    {
+        $container = new ArrayContainer();
+        (new QueueServiceProvider())->register($container);
+        $container->instance($id, new \stdClass());
+
+        try {
+            $container->get(JobQueue::class);
+            self::fail('A queue was built without the entry the application bound.');
+        } catch (\Throwable $refused) {
+            self::assertInstanceOf(InvalidConfigurationException::class, $refused);
+            self::assertSame($id, $refused->setting);
+            self::assertSame('stdClass', $refused->givenType);
+        }
     }
 
     #[Test]

@@ -530,7 +530,7 @@ messages start with `[QU_<code>]`.
 
 | Code | Class | Family | Named constructors |
 |---|---|---|---|
-| 4001 | `InvalidConfigurationException` | Configuration | `blank()`, `negative()`, `notPositive()`, `belowOne()` (each names the setting), `sleepRangeInverted()` |
+| 4001 | `InvalidConfigurationException` | Configuration | `blank()`, `negative()`, `notPositive()`, `belowOne()` (each names the setting), `sleepRangeInverted()`, `bindingOfAnotherType()` (names the container entry) |
 | 4010 | `PushFailedException` | Runtime | `onQueue()`: a push, or a dead-letter write |
 | 4011 | `PopFailedException` | Runtime | `onQueue()`: a pop, or a payload that does not decode |
 | 4012 | `AcknowledgeFailedException` | Runtime | `forJob()` |

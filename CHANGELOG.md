@@ -8,6 +8,12 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `QueueServiceProvider` refuses a container entry of another type under
+  `QueueDriver`, `QueueConfiguration`, `QueueTelemetry` or
+  `BackoffStrategy` with `InvalidConfigurationException::bindingOfAnotherType()`
+  (4001). It used to fall back to the default without a word: a driver bound
+  or built with the wrong type left the jobs in `MemoryDriver`, in the process
+  that dispatched them. An entry that is absent still takes the default.
 - JobQueue now attempts the ACK before reporting handler success. Metric
   collector exceptions no longer interrupt dispatch, retries or settlement,
   or mask an uncertain ACK.

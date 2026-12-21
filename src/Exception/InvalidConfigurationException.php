@@ -12,7 +12,7 @@ use KaririCode\Exception\ConfigurationException;
 
 /**
  * A setting of QueueConfiguration, RedisDriverOptions or an inspection
- * call is out of its range. The application sets these, so only a change
+ * call is out of its range, or the container holds an entry of another type. The application sets these, so only a change
  * of its configuration or code fixes them (E-076); the setting is named,
  * by the name this package gives it.
  *
@@ -43,6 +43,9 @@ final class InvalidConfigurationException extends ConfigurationException impleme
 {
     /** The setting, by the name this package gives it. */
     public private(set) string $setting = '';
+
+    /** The debug type of the container entry that is refused. */
+    public private(set) ?string $givenType = null;
 
     private function __construct(string $message)
     {
@@ -114,6 +117,16 @@ final class InvalidConfigurationException extends ConfigurationException impleme
     {
         $failure = new self('The PostgreSQL setting must be a positive 32-bit integer.');
         $failure->setting = $setting;
+        return $failure;
+    }
+
+    /** The container holds an entry of another type under $id. */
+    public static function bindingOfAnotherType(string $id, string $givenType): self
+    {
+        $failure = new self('The container entry ' . self::quote($id) . ' must be an instance of the type that names it.');
+        $failure->setting = $id;
+        $failure->givenType = $givenType;
+
         return $failure;
     }
 }

@@ -527,7 +527,10 @@ message, attempt), `JobRetried` (id, attempt, delay) and `WorkerStarted`
 singleton built by `create()` from the container's `QueueDriver`,
 `QueueTelemetry` and `BackoffStrategy` when bound; a `QueueWorker` factory
 on that queue; a `WorkerPool` singleton; and `QueueInspector` as the
-queue's driver. It resolves nothing; `boot()` does nothing. Without a
+queue's driver. A bound entry that is not of the type that names it raises
+`InvalidConfigurationException` 4001 when a service that needs it is
+resolved; it never falls back to a default. `register()` resolves nothing;
+`boot()` does nothing. Without a
 container: `create(?driver, ?config, ?telemetry, ?backoff)` (a
 `MemoryDriver`, an in-memory metrics collector and `ExponentialBackoff` by
 default, plus the middleware of §6), `createWorker()` and `createPool()`.

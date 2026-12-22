@@ -6,19 +6,87 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Fixed
+## [6.2.0] — 2026-12-22
 
+PostgreSQL becomes a backend, the transactional outbox of kariricode/orm
+feeds the queue, and a Redis reservation belongs to one delivery.
+
+**Upgrading with Redis.** Stop the producers, let the 6.1 workers finish and
+stop them before the first 6.2 worker starts. Each reservation now carries a
+receipt that a 6.1 worker neither writes nor checks, so the two versions side
+by side cannot tell which delivery owns a job. Waiting, delayed and
+dead-lettered jobs stay where they are and are read by 6.2; a job that a 6.1
+worker left reserved comes back when its lease expires. Replaying dead
+letters needs Redis 6.0.6 or later (`LPOS`).
+
+### Added
+
+- `PostgresDriver` and `PostgresDriverOptions`, on ext-pdo_pgsql and the
+  tables of `resources/postgresql.sql` (ADR-023). A claim skips the rows
+  another worker has locked, database time decides leases and delays, and
+  `pop()` can wait for a notification. It declares
+  `DriverCapability::BlockingPop`; the other drivers still do not.
+- `OutboxPublisher`, `OutboxJob` and `OutboxConsumer` relay the
+  transactional outbox of kariricode/orm to `RedisDriver` or
+  `PostgresDriver` and consume each event once per key (ADR-022). `Contract\Inbox`, with `InboxKey`, is the
+  transactional receipt the application implements.
+- `Contract\LeaseHeartbeat`, implemented by `RedisDriver`, `PostgresDriver`
+  and `RateLimitedDriver`: `heartbeat()` renews the lease of a long job once
+  a third of it has passed. Turn it on with the `heartbeat` option of the
+  driver; the fiber worker calls it whenever a job resumes.
+- `RedisDriver::renew()`, `release()` and `reconcile()`: extend a delivery,
+  give it back without spending an attempt, and list the identifiers that
+  have a payload without an index entry, or the reverse.
+- `QueueConfiguration(multiTenant: true)` refuses to run a queue whose
+  context is not one `FiberContext`, the new storage that keeps the context
+  of each fiber apart (4001).
+- `JobResult::uncertain()`, `$handlerSucceeded` and `$ackStatus`, and the
+  counters `queue.job.handler_succeeded`, `queue.job.ack_confirmed` and
+  `queue.job.ack_uncertain`.
+- `QueueServiceProvider` and `queue:work` work with kariricode/console 7 as
+  with 6.
+
+### Changed
+
+- **A handler that succeeded and whose acknowledgement failed is no longer
+  reported as a success.** `JobResult::$success` is false,
+  `$handlerSucceeded` is true and `$ackStatus` is `ack_uncertain`; workers
+  count the run as failed. The driver may deliver that job again, and 6.1
+  said it was done. Code that takes `!$success` for "the handler threw"
+  should read `$handlerSucceeded`.
+- `RedisDriver` refuses to acknowledge, fail, renew, release or retry a
+  delivery whose lease expired or passed to another worker, with
+  `ScriptFailedException` (4015) and `STALE_LEASE`. A late acknowledgement
+  used to remove the job while its second delivery was running.
 - `QueueServiceProvider` refuses a container entry of another type under
   `QueueDriver`, `QueueConfiguration`, `QueueTelemetry` or
   `BackoffStrategy` with `InvalidConfigurationException::bindingOfAnotherType()`
   (4001). It used to fall back to the default without a word: a driver bound
   or built with the wrong type left the jobs in `MemoryDriver`, in the process
   that dispatched them. An entry that is absent still takes the default.
-- JobQueue now attempts the ACK before reporting handler success. Metric
-  collector exceptions no longer interrupt dispatch, retries or settlement,
-  or mask an uncertain ACK.
-- Worker lifecycle, timeout, deduplication and rate-limit decisions survive
-  metrics collector exceptions.
+
+### Fixed
+
+- `RedisDriver::push()` and `pushBatch()` check the key types, the batch
+  totals and the ownership of the whole input before the first write. A
+  command that fails inside a transaction raises
+  `TransactionFailedException`, with the position of its reply in
+  `$failedReply`; the failure used to go unnoticed.
+- An exception of the metrics collector no longer interrupts dispatch,
+  settlement or the worker. One thrown after a retry had been written also
+  sent that job to the dead letters. The queue now acknowledges a job before
+  it reports metrics.
+- `FiberQueueWorker` starts at most as many jobs per cycle as it has free
+  places and checks its memory limit before each one. Jobs that finished
+  without suspending used to keep one cycle running, with the suspended jobs
+  waiting, for as long as the queue had work.
+
+## [6.1.1] — 2026-12-19
+
+### Changed
+
+- SECURITY.md says how to report a vulnerability and which versions are
+  supported. The code is that of 6.1.0.
 
 ## [6.1.0] — 2026-12-18
 
@@ -278,6 +346,9 @@ Delivered as tarballs and never published:
   properties; workers gained `Stoppable` and `ObservableWorker`; the
   dependency on kariricode/async-helper became kariricode/async-primitives.
 
-[Unreleased]: https://github.com/KaririCode-PHP/queue/compare/v6.1.0...HEAD
+[Unreleased]: https://github.com/KaririCode-PHP/queue/compare/v6.2.0...HEAD
+[6.2.0]: https://github.com/KaririCode-PHP/queue/compare/v6.1.1...v6.2.0
+[6.1.1]: https://github.com/KaririCode-PHP/queue/compare/v6.1.0...v6.1.1
 [6.1.0]: https://github.com/KaririCode-PHP/queue/compare/v6.0.0...v6.1.0
+[6.0.0]: https://github.com/KaririCode-PHP/queue/compare/v5.0.0...v6.0.0
 [4.0.0]: https://github.com/KaririCode-PHP/queue/releases/tag/v4.0.0

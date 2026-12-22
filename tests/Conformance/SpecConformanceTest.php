@@ -375,7 +375,7 @@ final class SpecConformanceTest extends TestCase
             'ADR-003: the event loop, promises and PSR-14 stay optional; exception 2.1 and async-primitives 4.2 classify by category (ADR-018)',
         );
         self::assertSame(
-            ['kariricode/async' => '^6.0', 'kariricode/console' => '^6.1', 'kariricode/eventloop' => '^6.0', 'psr/event-dispatcher' => '^1.0'],
+            ['kariricode/async' => '^6.0', 'kariricode/console' => '^6.1 || ^7.0', 'kariricode/eventloop' => '^6.0', 'psr/event-dispatcher' => '^1.0'],
             $composer['require-dev'],
             'the optional integrations resolve with the runtime; the tools come from devkit.php (ADR-017)',
         );

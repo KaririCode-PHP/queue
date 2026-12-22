@@ -37,7 +37,7 @@
     },
     "require-dev": {
         "kariricode/async": "^6.0",
-        "kariricode/console": "^6.1",
+        "kariricode/console": "^6.1 || ^7.0",
         "kariricode/eventloop": "^6.0",
         "psr/event-dispatcher": "^1.0"
     },
@@ -45,7 +45,7 @@
         "ext-pdo_pgsql": "Core\\Driver\\PostgresDriver",
         "ext-redis": "Core\\Driver\\RedisDriver",
         "kariricode/async": "Integration\\PromiseDispatcher",
-        "kariricode/console": "queue:work, through QueueServiceProvider (^6.1)",
+        "kariricode/console": "queue:work, through QueueServiceProvider (^6.1 || ^7.0)",
         "kariricode/eventloop": "Integration\\EventLoopWorker and Integration\\CancellationBridge",
         "kariricode/rate-limiter": "A RateLimiter for Integration\\RateLimitedDriver",
         "psr/event-dispatcher": "Integration\\EventDispatchBridge (PSR-14)"

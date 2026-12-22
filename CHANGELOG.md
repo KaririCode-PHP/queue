@@ -15,6 +15,10 @@ follows [Semantic Versioning](https://semver.org/).
   `InvalidConfigurationException::notAPort()` is new. An application that has
   `config/packages/queue.php` keeps its file: copy the lines of
   `recipe/queue.php` that read the port (ADR-021).
+- **The same recipe connects to Redis on the first command.** It connected as
+  soon as `JobQueue` was resolved: an application that registered its handlers
+  in `boot()` opened a connection on every HTTP request, and did not start with
+  the server away (ADR-021).
 
 ## [6.2.0] — 2026-12-22
 

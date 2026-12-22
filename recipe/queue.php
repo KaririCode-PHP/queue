@@ -13,7 +13,8 @@ use KaririCode\Queue\ValueObject\QueueConfiguration;
 // kariricode/queue, written by kcli add queue and removed by kcli remove queue.
 // The queue QUEUE_NAME on the Redis server of REDIS_HOST and REDIS_PORT
 // (ext-redis), connected when a job is dispatched or a worker starts.
-// Register the handlers of your jobs on JobQueue in a provider of yours.
+// Register the handlers of your jobs on JobQueue in boot() of a provider of
+// yours: it connects nothing.
 return static function (EnvironmentResolver $environment): array {
     $host = $environment->get('REDIS_HOST') ?: '127.0.0.1';
     $port = $environment->get('REDIS_PORT') ?? '';
@@ -24,12 +25,7 @@ return static function (EnvironmentResolver $environment): array {
         'providers' => [
             new QueueServiceProvider(
                 new QueueConfiguration(name: $environment->get('QUEUE_NAME') ?: 'default'),
-                static function () use ($host, $port): QueueDriver {
-                    $redis = new Redis();
-                    $redis->connect($host, $port);
-
-                    return new RedisDriver($redis);
-                },
+                static fn (): QueueDriver => new RedisDriver(new Redis(['host' => $host, 'port' => $port])),
             ),
         ],
         'commands' => [

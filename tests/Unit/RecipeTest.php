@@ -5,11 +5,17 @@ declare(strict_types=1);
 namespace KaririCode\Queue\Tests\Unit;
 
 use KaririCode\Contract\Environment\EnvironmentResolver;
+use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Exception\InvalidConfigurationException;
+use KaririCode\Queue\Exception\PushFailedException;
 use KaririCode\Queue\Integration\Console\QueueWorkCommand;
 use KaririCode\Queue\Provider\QueueServiceProvider;
+use KaririCode\Queue\Tests\Fixture\ArrayContainer;
+use KaririCode\Queue\Tests\Fixture\SampleJob;
+use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -53,6 +59,23 @@ final class RecipeTest extends TestCase
         $this->expectExceptionObject(InvalidConfigurationException::notAPort('REDIS_PORT'));
 
         self::recipe(['REDIS_PORT' => $port]);
+    }
+
+    #[Test]
+    #[RequiresPhpExtension('redis')]
+    public function aHandlerIsRegisteredWithTheServerAway(): void
+    {
+        $container = new ArrayContainer();
+        $provider  = self::recipe(['REDIS_PORT' => '1'])['providers'][0];
+        self::assertInstanceOf(QueueServiceProvider::class, $provider);
+        $provider->register($container);
+
+        $queue = $container->get(JobQueue::class);
+        self::assertInstanceOf(JobQueue::class, $queue);
+        $queue->registerHandler(SampleJob::class, new ScriptedHandler());
+
+        $this->expectException(PushFailedException::class);
+        $queue->dispatch(new SampleJob());
     }
 
     /**

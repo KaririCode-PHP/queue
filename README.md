@@ -488,7 +488,8 @@ php bin/console queue:work --max-jobs=100   # then stops
 ```
 
 A `REDIS_PORT` that is not a port stops the application when it boots. The
-connection waits for the first job.
+connection waits for the first command, so a provider can register handlers in
+`boot()` without a server.
 
 The handlers of the jobs stay the application's: register them on
 `JobQueue` in a provider of yours ([ADR-021](docs/adr/ADR-021-queue-work-and-recipe.md)).

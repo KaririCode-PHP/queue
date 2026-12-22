@@ -6,6 +6,16 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The recipe of `kcli add queue` refuses a `REDIS_PORT` that is not a port.**
+  It cast the value: `many` became the port 0, and the first job failed with a
+  connection error that did not name the variable; `0` became 6379. The
+  application now stops when it boots, with QU_4001.
+  `InvalidConfigurationException::notAPort()` is new. An application that has
+  `config/packages/queue.php` keeps its file: copy the lines of
+  `recipe/queue.php` that read the port (ADR-021).
+
 ## [6.2.0] — 2026-12-22
 
 PostgreSQL becomes a backend, the transactional outbox of kariricode/orm

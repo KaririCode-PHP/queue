@@ -33,7 +33,7 @@ use KaririCode\Exception\ConfigurationException;
  *     new QueueConfiguration(workerConcurrency: 0);   // InvalidConfigurationException QU_4001
  *
  * References: ADR-011 (parameter objects); ADR-014 (inspection);
- * KaririCode Specification 4.8.1 §8.4; ADR-012, ADR-019.
+ * ADR-021 (recipe); KaririCode Specification 4.8.1 §8.4; ADR-012, ADR-019.
  *
  * @see https://github.com/KaririCode-PHP/exception/blob/main/CODE-BLOCKS.md
  *
@@ -117,6 +117,15 @@ final class InvalidConfigurationException extends ConfigurationException impleme
     {
         $failure = new self('The PostgreSQL setting must be a positive 32-bit integer.');
         $failure->setting = $setting;
+        return $failure;
+    }
+
+    /** The recipe of kcli add queue: a variable that holds no port. */
+    public static function notAPort(string $setting): self
+    {
+        $failure = new self('The setting ' . self::quote($setting) . ' must be a port, from 1 to 65535.');
+        $failure->setting = $setting;
+
         return $failure;
     }
 

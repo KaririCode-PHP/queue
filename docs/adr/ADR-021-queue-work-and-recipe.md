@@ -35,6 +35,16 @@ them.
 - The handlers of the jobs stay the application's: it registers them on
   `JobQueue` in a provider of its own.
 
+## Amendment — 2026-12-22
+
+The recipe refuses a `REDIS_PORT` that is not a port when the application
+boots (`InvalidConfigurationException::notAPort()`, QU_4001). It cast the value,
+so `many` became the port 0 and `6379abc` the port 6379, and the first job
+failed with a connection error that named neither.
+
+An application that has `config/packages/queue.php` keeps its file: `kcli add`
+does not write over it.
+
 ## Alternatives Considered
 
 - **A database driver as the default.** The package has none; a recipe

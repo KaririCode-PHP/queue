@@ -17,8 +17,8 @@ applicable law. This policy is not permission to test any system.
 
 | Version | Supported |
 |---|---|
-| 5.x | yes |
-| < 5.0 | no |
+| 6.x | yes |
+| < 6.0 | no |
 
 ## Reporting a vulnerability
 

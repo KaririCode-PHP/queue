@@ -53,6 +53,7 @@ it:
 | ext-redis | `Core\Driver\RedisDriver` |
 | kariricode/eventloop | `Integration\EventLoopWorker`, `Integration\CancellationBridge` |
 | kariricode/async | `Integration\PromiseDispatcher` |
+| kariricode/console ^6.1 or ^7.0 | `queue:work` |
 | kariricode/rate-limiter | a limiter for `Integration\RateLimitedDriver` |
 | psr/event-dispatcher | `Integration\EventDispatchBridge` (PSR-14 events) |
 
@@ -178,9 +179,10 @@ handler success and duration. If a metrics collector throws, the queue
 drops that sample and preserves the delivery outcome. Collectors still
 run synchronously. Bound their I/O so they cannot stall a worker.
 
-The Redis driver uses a fresh receipt on each delivery. Drain old workers
-and stop old writers before updating. Mixed generations cannot enforce
-ownership. Use `RedisDriverOptions(heartbeat: true)` to check renewal on
+The Redis driver uses a fresh receipt on each delivery. When updating from
+6.1, stop the producers and let the old workers finish before the first new
+one starts: mixed generations cannot enforce ownership. Waiting, delayed and
+dead-lettered jobs carry over. Use `RedisDriverOptions(heartbeat: true)` to check renewal on
 each cooperative resume. Sequential handlers can call
 `$driver->heartbeat($queueName, $envelope)` between chunks. Checks renew
 when one third of the lease has elapsed. A blocked thread cannot renew.
@@ -593,7 +595,7 @@ This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and ASVS
 
 ## Compatibility
 
-The 86 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 3 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
+The 86 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 5 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
 
 ## Development
 

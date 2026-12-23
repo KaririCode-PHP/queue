@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.3.0] — 2026-12-23
+
 ### Security
 
 - **The recipe of `kcli add queue` signs its jobs with `QUEUE_KEY`.** It wrote and

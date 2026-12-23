@@ -11,6 +11,8 @@ use KaririCode\Console\Provider\ConsoleServiceProvider;
 use KaririCode\Queue\Core\Driver\MemoryDriver;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Core\Worker\QueueWorker;
+use KaririCode\Queue\Exception\InvalidConfigurationException;
+use KaririCode\Queue\Exception\PermanentFailureException;
 use KaririCode\Queue\Integration\Console\QueueWorkCommand;
 use KaririCode\Queue\Tests\Fixture\IsolatesShutdownSignals;
 use KaririCode\Queue\Tests\Fixture\RequiresProgress;
@@ -41,6 +43,25 @@ final class QueueWorkCommandTest extends TestCase
         self::assertStringContainsString('working', $message);
         self::assertStringContainsString('default', $message);
         self::assertStringContainsString('2 processed, 0 failed', $message);
+    }
+
+    #[Test]
+    public function saysWhichSettingStoppedItAndNothingOfAnotherLibrary(): void
+    {
+        $foreign = new \RuntimeException('redis://:secret@host');
+        $setting = PermanentFailureException::ofJob('job', InvalidConfigurationException::blank('QUEUE_KEY'));
+        $library = PermanentFailureException::ofJob('job', $foreign);
+
+        foreach ([[$setting, true], [$library, false]] as [$failure, $named]) {
+            $console = ConsoleServiceProvider::buildApplication()->add(new QueueWorkCommand(static fn(): QueueWorker => throw $failure, 'default'));
+            $output  = new BufferedOutput();
+
+            self::assertSame(ExitCode::Failure, $console->run('queue:work', new ArrayInput([], ['max-jobs' => '1']), $output)->exitCode);
+            $message = $output->fetch();
+            self::assertStringContainsString($failure->getMessage(), $message);
+            self::assertSame($named, str_contains($message, '"QUEUE_KEY"'));
+            self::assertStringNotContainsString('secret', $message);
+        }
     }
 
     #[Test]

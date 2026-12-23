@@ -21,6 +21,9 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `queue:work` says why it could not start: after the service that the container
+  could not build, the setting that stopped it, such as `QUEUE_KEY`. The text of
+  an exception of another library is still not shown.
 - **The recipe of `kcli add queue` refuses a `REDIS_PORT` that is not a port.**
   It cast the value: `many` became the port 0, and the first job failed with a
   connection error that did not name the variable; `0` became 6379. The

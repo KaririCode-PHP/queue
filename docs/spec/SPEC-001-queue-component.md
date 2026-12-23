@@ -1,6 +1,6 @@
 # SPEC-001 — Queue Component
 
-**Version:** 6.2.0
+**Version:** 6.3.0
 **Date:** 2026-12-18
 **Status:** Normative
 **Implements:** ARFA 1.3 P1 (Immutable State), P2 (Reactive Flow), P3

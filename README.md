@@ -487,6 +487,11 @@ php bin/console queue:work --max-jobs=100   # then stops
 #   stopped  100 processed, 0 failed
 ```
 
+`QUEUE_KEY` signs the jobs, with 32 bytes or more
+(`php -r 'echo bin2hex(random_bytes(32));'`), and has no default: without it the
+first job or worker stops with `QU_4001`. Reading a job unserializes it, and the
+signature is checked before.
+
 A `REDIS_PORT` that is not a port stops the application when it boots. The
 connection waits for the first command, so a provider can register handlers in
 `boot()` without a server.

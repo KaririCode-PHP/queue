@@ -88,7 +88,10 @@ final class QueueWorkCommand implements Command
             $this->worker = $worker;
             $worker->run(maxJobs: (int) $maxJobs);
         } catch (ExceptionInterface $e) {
-            $output->writeln('<e>✗ ' . AnsiFormatter::escape($e->getMessage()) . '</e>');
+            // The container says which service failed, and its cause which setting.
+            for ($failure = $e; $failure instanceof ExceptionInterface; $failure = $failure->getPrevious()) {
+                $output->writeln('<e>✗ ' . AnsiFormatter::escape($failure->getMessage()) . '</e>');
+            }
 
             return ExitCode::Failure;
         }

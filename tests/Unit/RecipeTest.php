@@ -8,6 +8,7 @@ use KaririCode\Contract\Environment\EnvironmentResolver;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Exception\InvalidConfigurationException;
 use KaririCode\Queue\Exception\PushFailedException;
+use KaririCode\Queue\Exception\WeakSigningKeyException;
 use KaririCode\Queue\Integration\Console\QueueWorkCommand;
 use KaririCode\Queue\Provider\QueueServiceProvider;
 use KaririCode\Queue\Tests\Fixture\ArrayContainer;
@@ -66,7 +67,7 @@ final class RecipeTest extends TestCase
     public function aHandlerIsRegisteredWithTheServerAway(): void
     {
         $container = new ArrayContainer();
-        $provider  = self::recipe(['REDIS_PORT' => '1'])['providers'][0];
+        $provider  = self::recipe(['REDIS_PORT' => '1', 'QUEUE_KEY' => str_repeat('k', 32)])['providers'][0];
         self::assertInstanceOf(QueueServiceProvider::class, $provider);
         $provider->register($container);
 
@@ -76,6 +77,32 @@ final class RecipeTest extends TestCase
 
         $this->expectException(PushFailedException::class);
         $queue->dispatch(new SampleJob());
+    }
+
+    /** @return iterable<string, array{array<string, string>, class-string<\Throwable>}> */
+    public static function weakKeys(): iterable
+    {
+        yield 'not set'          => [[], InvalidConfigurationException::class];
+        yield 'empty'            => [['QUEUE_KEY' => ''], InvalidConfigurationException::class];
+        yield 'less than 32 bytes' => [['QUEUE_KEY' => str_repeat('k', 31)], WeakSigningKeyException::class];
+    }
+
+    /**
+     * @param array<string, string> $variables
+     * @param class-string<\Throwable> $refusal
+     */
+    #[Test]
+    #[DataProvider('weakKeys')]
+    #[RequiresPhpExtension('redis')]
+    public function theQueueDoesNotWorkWithoutAKey(array $variables, string $refusal): void
+    {
+        $container = new ArrayContainer();
+        $provider  = self::recipe($variables)['providers'][0];
+        self::assertInstanceOf(QueueServiceProvider::class, $provider);
+        $provider->register($container);
+
+        $this->expectException($refusal);
+        $container->get(JobQueue::class);
     }
 
     /**

@@ -6,6 +6,19 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- **The recipe of `kcli add queue` signs its jobs with `QUEUE_KEY`.** It wrote and
+  read them with the default serializer, without a signature or a list of
+  classes: who could write to that Redis could have any class of the application
+  unserialized (CWE-502, ADR-010). The variable has no default, and the first job
+  or worker stops with QU_4001 without it.
+
+  **An application that has `config/packages/queue.php` keeps its file.** Give its
+  `RedisDriver` a `SignedJobSerializer`, as `recipe/queue.php` does, when the queue
+  is empty: the jobs already there have no signature, and a worker refuses them
+  (ADR-021).
+
 ### Fixed
 
 - **The recipe of `kcli add queue` refuses a `REDIS_PORT` that is not a port.**

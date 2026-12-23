@@ -48,6 +48,12 @@ resolved, and registering a handler on `JobQueue` resolves it: an application
 that did so in `boot()`, as the recipe says, opened a connection on every HTTP
 request and did not start without the server.
 
+The recipe signs each job with `QUEUE_KEY`. It used the default serializer, which
+unserializes any class it reads (ADR-010): who could write to that Redis could
+build objects of any class of the application. The key is read when the driver
+is, so `container:compile` and an HTTP request that dispatches nothing need
+none, and there is no default to forget.
+
 An application that has `config/packages/queue.php` keeps its file: `kcli add`
 does not write over it.
 

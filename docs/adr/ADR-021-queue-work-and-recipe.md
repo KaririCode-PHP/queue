@@ -35,6 +35,22 @@ them.
 - The handlers of the jobs stay the application's: it registers them on
   `JobQueue` in a provider of its own.
 
+## Amendment — 2026-12-22
+
+The recipe refuses a `REDIS_PORT` that is not a port when the application
+boots (`InvalidConfigurationException::notAPort()`, QU_4001). It cast the value,
+so `many` became the port 0 and `6379abc` the port 6379, and the first job
+failed with a connection error that named neither.
+
+The recipe gives the host and the port to the constructor of `Redis`, which
+connects on the first command (phpredis 6). It connected when the driver was
+resolved, and registering a handler on `JobQueue` resolves it: an application
+that did so in `boot()`, as the recipe says, opened a connection on every HTTP
+request and did not start without the server.
+
+An application that has `config/packages/queue.php` keeps its file: `kcli add`
+does not write over it.
+
 ## Alternatives Considered
 
 - **A database driver as the default.** The package has none; a recipe

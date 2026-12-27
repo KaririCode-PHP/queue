@@ -3,11 +3,11 @@
     "php_version": "8.4.28",
     "lanes": {
         "queue-dispatch/jit": {
-            "instructions": 7820752,
+            "instructions": 7900455,
             "ratio": null
         },
         "queue-dispatch/opcache": {
-            "instructions": 8292233,
+            "instructions": 8402374,
             "ratio": null
         }
     }

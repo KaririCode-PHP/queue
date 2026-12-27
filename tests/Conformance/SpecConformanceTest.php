@@ -143,26 +143,40 @@ final class SpecConformanceTest extends TestCase
         $found = [];
 
         foreach (self::types() as $type) {
-            foreach ($type->getProperties() as $property) {
-                if ($property->getDeclaringClass()->getName() !== $type->getName()) {
-                    continue;
-                }
-
-                if ($property->isStatic()) {
-                    $found[] = $type->getName() . '::$' . $property->getName() . ': static state (§18, §29.2)';
-                }
-
-                if ($property->isPublic() && !self::isWriteProtected($property)) {
-                    $found[] = $type->getName() . '::$' . $property->getName() . ': public and writable';
-                }
-
-                if ($property->isReadOnly() && $property->hasHooks()) {
-                    $found[] = $type->getName() . '::$' . $property->getName() . ': hook on a readonly property (E-040)';
-                }
-            }
+            array_push($found, ...self::invalidStateProperties($type));
         }
 
         self::assertSame([], $found);
+    }
+
+    /**
+     * @param ReflectionClass<object> $type
+     *
+     * @return list<string>
+     */
+    private static function invalidStateProperties(ReflectionClass $type): array
+    {
+        $found = [];
+
+        foreach ($type->getProperties() as $property) {
+            if ($property->getDeclaringClass()->getName() !== $type->getName()) {
+                continue;
+            }
+
+            if ($property->isStatic()) {
+                $found[] = $type->getName() . '::$' . $property->getName() . ': static state (§18, §29.2)';
+            }
+
+            if ($property->isPublic() && !self::isWriteProtected($property)) {
+                $found[] = $type->getName() . '::$' . $property->getName() . ': public and writable';
+            }
+
+            if ($property->isReadOnly() && $property->hasHooks()) {
+                $found[] = $type->getName() . '::$' . $property->getName() . ': hook on a readonly property (E-040)';
+            }
+        }
+
+        return $found;
     }
 
     #[Test]

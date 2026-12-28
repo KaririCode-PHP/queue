@@ -16,6 +16,7 @@ use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
@@ -49,6 +50,7 @@ final class WorkerContextCleanupTest extends TestCase
     #[Test]
     #[TestWith([false])]
     #[TestWith([true])]
+    #[Group('fail-closed')]
     public function telemetryFailureAfterTheHandlerCannotRetainJobState(bool $fiber): void
     {
         $driver = new FaultyDriver();
@@ -73,6 +75,7 @@ final class WorkerContextCleanupTest extends TestCase
     #[Test]
     #[TestWith([false])]
     #[TestWith([true])]
+    #[Group('fail-closed')]
     public function anUnexpectedBackoffFailureStillClearsTheJobContext(bool $fiber): void
     {
         $driver = new FaultyDriver();

@@ -6,11 +6,13 @@
 composer install     # from composer.lock: the runtime, plus kariricode/async, kariricode/console, kariricode/eventloop and psr/event-dispatcher for the integration tests
 kcode init           # install the toolchain pinned in devkit.php into .kcode/
 composer check       # cs-check, phpstan (max), psalm (1), complexity, the suites, mutation
-composer security    # audit of the runtime and the toolchain, secret scan
+composer security    # audit of the runtime and the toolchain, secret scan, the fail-closed tests
 composer sbom        # CycloneDX 1.5 SBOM
 ```
 
 [KaririCode Devkit](https://github.com/KaririCode-PHP/devkit) (`kcode`) installs the tools and runs this repository's configs (ADR-017). Install once the release that `.github/workflows/ci.yml` pins by version and SHA-256. Mutation testing needs pcov or Xdebug.
+
+The fail-closed suite puts a fault or a hostile payload into each control of `SECURITY.md` and expects a refusal: `kcode test --group=fail-closed`. A new test of that kind goes in the group `fail-closed`.
 
 The Redis suites need ext-redis and a server at `REDIS_HOST` / `REDIS_PORT` (default `127.0.0.1:6379`); without them they are skipped, and CI runs them. Each test uses keys under a random prefix and deletes them afterwards. The signal tests need ext-pcntl and ext-posix.
 

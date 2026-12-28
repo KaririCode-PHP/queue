@@ -28,6 +28,7 @@ use KaririCode\Queue\Exception\WeakSigningKeyException;
 use KaririCode\Queue\Exception\WorkerMisuseException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
@@ -159,6 +160,15 @@ final class NamedConstructorsTest extends TestCase
             self::assertSame('EXECABORT Transaction discarded', $exception->redisError);
             self::assertStringNotContainsString('EXECABORT', $exception->getMessage());
         }
+    }
+
+    #[Group('fail-closed')]
+    #[Test]
+    public function aQueueNameCannotForgeALogLine(): void
+    {
+        $message = PushFailedException::onQueue("mail\n[CRITICAL] forged", new \RuntimeException())->getMessage();
+
+        self::assertStringNotContainsString("\n", $message);
     }
 
     #[Test]

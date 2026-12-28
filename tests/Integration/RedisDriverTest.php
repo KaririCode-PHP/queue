@@ -18,6 +18,7 @@ use KaririCode\Queue\Tests\Fixture\ManualClock;
 use KaririCode\Queue\Tests\Fixture\RequiresProgress;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RequiresFunction;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -227,6 +228,7 @@ final class RedisDriverTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function crashLoopingJobIsDeadLetteredWithoutRunningAgain(): void
     {
         $driver = $this->driver(leaseSeconds: 1);
@@ -242,6 +244,7 @@ final class RedisDriverTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function undecodablePayloadIsQuarantinedAndDoesNotBlockTheQueue(): void
     {
         $driver = $this->driver();
@@ -382,6 +385,7 @@ final class RedisDriverTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aRedeliveryWithinTheBudgetRunsAndTheOneAfterIsDeadLettered(): void
     {
         $driver = $this->driver(leaseSeconds: 1);

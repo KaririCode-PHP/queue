@@ -25,6 +25,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `composer security` also runs the tests that put a fault into a security control
+  and expect a refusal: `kcode test --group=fail-closed`.
 - Adopt signed KaririCode DevKit 1.14.0 and its first-party cognitive complexity rule
   (Specification 4.10.1, §13, E-099), replacing the abandoned dependency without
   changing the remaining locked tools or existing quality thresholds. No runtime

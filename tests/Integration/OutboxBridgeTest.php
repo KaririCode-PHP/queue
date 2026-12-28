@@ -21,6 +21,7 @@ use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\InboxKey;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -160,6 +161,7 @@ final class OutboxBridgeTest extends TestCase
 
     #[Test]
     #[DataProvider('invalidRows')]
+    #[Group('fail-closed')]
     public function badRowsCannotBePublished(string $id, string $type, string $payload): void
     {
         try {
@@ -192,6 +194,7 @@ final class OutboxBridgeTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function wrongEnvelopeOrMissingConsumerRouteCannotReachInbox(): void
     {
         $inbox = $this->createMock(Inbox::class);
@@ -225,6 +228,7 @@ final class OutboxBridgeTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function rejectForeignCorrelationEvenWhenTenantMatches(): void
     {
         $this->publisher()->publish('e1', 'paid', self::JSON);

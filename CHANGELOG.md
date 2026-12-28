@@ -6,6 +6,14 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`DeduplicationMiddleware` no longer loses a job whose lease expires while it
+  runs.** The redelivery was skipped and acknowledged, which removed the job from
+  the store: if the first run then failed, there was nothing to retry or
+  dead-letter. The redelivery now goes back to the queue, counted as
+  `queue.job.redelivery_deferred`.
+
 ### Changed
 
 - Adopt signed KaririCode DevKit 1.14.0 and its first-party cognitive complexity rule

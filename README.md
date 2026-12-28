@@ -411,7 +411,7 @@ Middleware wraps the handler; the first one added is the outermost.
 |---|---|
 | `TimeoutMiddleware` | With ext-pcntl, outside a fiber, interrupts a job after its limit (one-second resolution); elsewhere counts the overrun without failing the job |
 | `RetryMiddleware` | Classifies failures: with your predicate, or by category. `Runtime` and its subfamilies are retried, and so are exceptions from outside the contract; an `\Error`, a `\LogicException` and the other families are not |
-| `DeduplicationMiddleware` | Skips a job whose id, or `dedup_key` stamp, succeeded within a TTL, in one process |
+| `DeduplicationMiddleware` | Skips a job whose id, or `dedup_key` stamp, succeeded within a TTL or is running, in one process. If the lease of the running job expires, its redelivery goes back to the queue |
 | `LoggingMiddleware` | Start, completion and failure lines through your logger callable |
 
 ```php

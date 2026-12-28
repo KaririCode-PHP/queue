@@ -172,6 +172,15 @@ follows:
 5. A handler or middleware failure returns `JobResult::failure()` (§5.2).
    An ACK exception after a successful handler returns `JobResult::uncertain()`
    and MUST NOT emit the normal completion event.
+6. When a lease expires, a job can be delivered again while its first run is
+   still in progress in the same `JobQueue`. If a middleware skips that
+   redelivery without calling the handler, it MUST NOT be acknowledged: it is
+   pushed back with the attempts it arrived with, after the backoff's delay
+   and at least one second, and counted as `queue.job.redelivery_deferred`.
+   `processEnvelope()` returns `JobResult::failure()` with
+   `OperationFailedException` (reason `STALE_LEASE`) and `ackStatus`
+   `not_attempted`; no lifecycle callback is called. When the push fails the
+   reservation stays, and the job returns after its lease expires.
 
 Workers clear the context storage after each job (§10).
 
@@ -196,6 +205,7 @@ No backend fault escapes `processNext()`:
 | `pop()` throws | `tryPop()` returns `null`: the worker backs off | `queue.driver.pop_error` |
 | `acknowledge()` throws | handlerSucceeded=true, success=false, ack_uncertain | `queue.driver.ack_error` |
 | the retry push throws | the job goes to the dead-letter queue | `queue.driver.push_error` |
+| the push of a skipped redelivery throws | its lease stays and brings the job back | `queue.driver.push_error` |
 | the dead-letter write throws | counted | `queue.driver.dead_letter_error` |
 | a lifecycle listener throws | ignored | `queue.events.listener_error` |
 
@@ -228,7 +238,8 @@ changed envelope, or catch and rethrow.
   id. A key that succeeded less than `ttlSeconds` ago, or is running, is
   skipped: the job is acknowledged without running and counted as
   `queue.job.deduplicated`. Only successes are remembered, in the memory of
-  one process.
+  one process. A redelivery of the running job itself is skipped but not
+  acknowledged (§5.1). An instance MUST serve one `JobQueue` only.
 - **`LoggingMiddleware(callable $logger)`.** Calls the logger with
   `Processing job`, then `Job completed` or `Job failed`, with the job id,
   class, attempt, queue and the duration in milliseconds (two decimals), and
@@ -493,7 +504,7 @@ Through async-primitives' `MetricsCollector`, latencies in milliseconds:
 | `queue.dispatched`, `queue.batch_dispatched` | counter | `JobQueue` |
 | `queue.batch_size` | gauge | `JobQueue` |
 | `queue.dispatch.duration`, `queue.job.duration` | latency | `JobQueue` |
-| `queue.job.completed`, `queue.job.failed`, `queue.job.retried`, `queue.job.dead_letter`, `queue.job.permanent_failure` | counter | `JobQueue` |
+| `queue.job.completed`, `queue.job.failed`, `queue.job.retried`, `queue.job.dead_letter`, `queue.job.permanent_failure`, `queue.job.redelivery_deferred` | counter | `JobQueue` |
 | `queue.driver.pop_error`, `queue.driver.ack_error`, `queue.driver.push_error`, `queue.driver.dead_letter_error`, `queue.events.listener_error` | counter | `JobQueue` |
 | `queue.job.handler_succeeded`, `queue.job.ack_confirmed`, `queue.job.ack_uncertain` | counter | `JobQueue` |
 | `queue.job.timeout_overrun` | counter | `TimeoutMiddleware` |

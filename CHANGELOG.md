@@ -13,6 +13,10 @@ follows [Semantic Versioning](https://semver.org/).
   the store: if the first run then failed, there was nothing to retry or
   dead-letter. The redelivery now goes back to the queue, counted as
   `queue.job.redelivery_deferred`.
+- **A `stop()` before `run()` or `start()` is no longer forgotten.** The next run
+  ends without taking a job, and the one after it works as usual. A
+  `CancellationBridge` bound to a token that is already cancelled now stops the
+  worker.
 
 ### Changed
 

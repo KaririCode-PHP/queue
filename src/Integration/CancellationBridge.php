@@ -16,7 +16,7 @@ use KaririCode\Queue\Contract\Stoppable;
  *
  * Preconditions: bind() stops the worker at once when the token is already
  * cancelled, and on cancellation otherwise; a worker stops after its current
- * job.
+ * job, and one that is not running yet ends its next run without taking a job.
  *
  * Thread-safety: the token's listeners run on the loop that cancels it; bind
  * workers of that process only.
@@ -52,7 +52,7 @@ use KaririCode\Queue\Contract\Stoppable;
  *
  * $worker = new QueueWorker($queue);
  * CancellationBridge::bind($worker, $source->token);
- * $worker->run();   // bind a running or about to run worker: run() forgets an earlier stop()
+ * $worker->run();   // returns after the job that cancelled the token
  *
  * assert($worker->processedCount === 1);
  * ```

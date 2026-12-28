@@ -5,7 +5,7 @@
 **Status:** Normative
 **Implements:** ARFA 1.3 P1 (Immutable State), P2 (Reactive Flow), P3
 (Adaptive Context), P4 (Protocol Agnosticism), P5 (Observability); ADR-001
-to ADR-022
+to ADR-023
 
 This specification replaces the 2026-09-30 draft. The key words MUST, MUST
 NOT, SHOULD and MAY are used as in RFC 2119.
@@ -62,6 +62,7 @@ durations use `hrtime()`. Each Redis reservation uses 16 bytes from `Random\Rand
 | `Core\Worker` | `JobFibers` | The fibers a `FiberQueueWorker` owns; `cooperate()` (§9.3) |
 | `Core\Worker` | `WorkerPool`, `GracefulShutdown` | §9.5 |
 | `Core\Worker` | `MemoryGuard` | The memory check the blocking workers share |
+| `Core\Worker` | `StopRequest` | Internal state of a stop request, shared by the three workers (§9.1) |
 | `Enum` | `DriverCapability` | `Priority`, `DelayedDispatch`, `AtomicBatch`, `BlockingPop`, `DeadLetterQueue`, `Acknowledgment` |
 | `Enum` | `JobPriority` | `Low` (10), `Normal` (50), `High` (80), `Critical` (100) |
 | `Enum` | `JobStatus` | `Pending`, `Processing`, `Completed`, `Failed`, `Retrying`, `DeadLetter` |
@@ -402,6 +403,11 @@ the queue is empty they wait `workerMinSleepMs`, multiplied by
 `maxJobs` counts the jobs of one `run()` or `start()`; 0 means no limit.
 `processedCount` and `failedCount` keep the totals.
 
+`stop()` MAY be called at any time and ends one run: the run in progress,
+or the next one when none is. That run takes no job, and reports its start and
+its stop as usual. Until another run begins, a `stop()` repeated after one that
+ended a run changes nothing; the next `run()` or `start()` is an ordinary one.
+
 ### 9.2 QueueWorker
 
 `run()` blocks and processes one job at a time. It stops when `stop()` is
@@ -464,7 +470,7 @@ keeps one context per fiber.
 | Class | Needs | Behaviour |
 |---|---|---|
 | `EventLoopWorker` | kariricode/eventloop | §9.4 |
-| `CancellationBridge::bind($worker, $token)` | kariricode/eventloop | stops the worker at once if the token is cancelled, else on cancellation |
+| `CancellationBridge::bind($worker, $token)` | kariricode/eventloop | stops the worker at once if the token is cancelled, else on cancellation; a worker that is not running yet ends its next run without taking a job (§9.1) |
 | `PromiseDispatcher($queue, $loop)` | kariricode/async | `dispatch()` and `dispatchBatch()` on the loop's next tick; the promise resolves with what was dispatched, or rejects with the failure; it reports the enqueueing, never the job's outcome |
 | `RateLimitedDriver` | a `Resilience\RateLimiter` (kariricode/rate-limiter) | §7.5 |
 | `EventDispatchBridge($dispatcher)` | psr/event-dispatcher | §12.3 |

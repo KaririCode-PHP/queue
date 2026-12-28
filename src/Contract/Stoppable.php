@@ -13,7 +13,9 @@ namespace KaririCode\Queue\Contract;
  * concrete worker classes.
  *
  * Contract: stop() is idempotent and never interrupts a job that is
- * already running — the worker finishes it, then stops fetching.
+ * already running — the worker finishes it, then stops fetching. A request
+ * ends one run: the run in progress or, when there is none, the next one,
+ * which takes no job. The worker can run again after that.
  *
  * Preconditions: stop() may be called at any time — from a signal handler, a
  * job or another worker — and is idempotent.
@@ -24,7 +26,8 @@ namespace KaririCode\Queue\Contract;
  * Side effects: stop() asks the worker to stop; the job in progress finishes
  * first.
  *
- * References: ADR-003 (Optional Ecosystem Bridges via suggest).
+ * References: ADR-003 (Optional Ecosystem Bridges via suggest); ADR-006
+ * (Worker Resilience to Driver Faults).
  *
  * Example:
  *

@@ -44,7 +44,8 @@ use Random\Randomizer;
  * permanently (4033). Sleep bounds are in milliseconds and the memory limit
  * in MB; run(maxJobs: N) takes N jobs in that run, 0 means no limit; after
  * stop(), in-flight jobs get workerDrainTimeoutSeconds to finish before they
- * are abandoned.
+ * are abandoned. A stop() before run(), or while the jobs of a run that reached
+ * maxJobs drain, ends the next run before it takes a job.
  *
  * Thread-safety: one run() at a time; its fibers share the JobQueue, the
  * driver and the handlers, which must tolerate interleaving at cooperate()
@@ -108,7 +109,7 @@ final class FiberQueueWorker implements Worker
 {
     use MemoryGuard;
 
-    private bool $shouldRun = false;
+    private readonly StopRequest $stopRequest;
     public readonly string $workerId;
     private int $taken = 0;
     public private(set) int $processedCount = 0;
@@ -146,6 +147,7 @@ final class FiberQueueWorker implements Worker
         ?JobFibers $jobFibers = null,
     ) {
         $config ??= new QueueConfiguration();
+        $this->stopRequest = new StopRequest();
         $queue->verifyFiberContext($config->multiTenant, $telemetry);
         $this->jobFibers = $jobFibers ?? new JobFibers();
         $this->queueName = $config->name;
@@ -164,7 +166,7 @@ final class FiberQueueWorker implements Worker
     #[\Override]
     public function run(int $maxJobs = 0): void
     {
-        $this->shouldRun = true;
+        $this->stopRequest->begin();
         $this->taken = 0; // maxJobs counts the jobs of this run
         $this->metrics?->increment('queue.fiber_worker.started');
 
@@ -186,7 +188,7 @@ final class FiberQueueWorker implements Worker
             $sleepMs = min($sleepMs * $this->backoffMultiplier, $this->maxSleepMs);
         }
 
-        $this->shouldRun = false;
+        $this->stopRequest->end();
         $this->drain();
 
         $this->metrics?->increment('queue.fiber_worker.stopped');
@@ -196,13 +198,13 @@ final class FiberQueueWorker implements Worker
     #[\Override]
     public function stop(): void
     {
-        $this->shouldRun = false;
+        $this->stopRequest->request();
     }
 
     #[\Override]
     public function isRunning(): bool
     {
-        return $this->shouldRun;
+        return $this->stopRequest->running;
     }
 
     // ── Scheduling ───────────────────────────────────────────────────────
@@ -212,7 +214,7 @@ final class FiberQueueWorker implements Worker
         $admitted = 0;
         $capacity = $this->concurrency - \count($this->fibers);
 
-        while ($this->shouldRun && $admitted < $capacity) {
+        while ($this->isRunning() && $admitted < $capacity) {
             if ($this->memoryExceeded() || ($maxJobs > 0 && $this->taken >= $maxJobs)) {
                 break;
             }
@@ -229,7 +231,7 @@ final class FiberQueueWorker implements Worker
         }
 
         if ($maxJobs > 0 && $this->taken >= $maxJobs) {
-            $this->shouldRun = false;
+            $this->stopRequest->end();
         }
 
         return $admitted > 0;

@@ -493,7 +493,9 @@ process manager. `WorkerPool` groups the workers of one process to stop them
 together, on demand or on SIGTERM, SIGINT and SIGQUIT (`GracefulShutdown`,
 through async-primitives' `SignalHandler`), and sums their counters.
 `CancellationBridge::bind($worker, $token)` stops a worker when an event-loop
-cancellation token is cancelled.
+cancellation token is cancelled. A stop that comes before the worker runs is
+kept: the next `run()` or `start()` returns without taking a job, and the one
+after it works as usual.
 
 ## Drivers
 

@@ -13,7 +13,8 @@ namespace KaririCode\Queue\Contract;
  *
  * Preconditions: run() blocks the calling process until stop(), until
  * maxJobs jobs (0 means no limit) or until the memory limit; a stopped
- * worker can run() again.
+ * worker can run() again. A stop() before run() ends that run before it takes
+ * a job.
  *
  * Thread-safety: one run() at a time per instance.
  *

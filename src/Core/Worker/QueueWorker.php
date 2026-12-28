@@ -23,7 +23,8 @@ use Random\Randomizer;
  *
  * Preconditions: run() blocks; sleep bounds are in milliseconds and the
  * memory limit in MB, checked after each job; run(maxJobs: N) returns after
- * N jobs of that run, 0 means no limit, and a stopped worker can run again.
+ * N jobs of that run, 0 means no limit, and a stopped worker can run again. A
+ * stop() before run() ends that run before it takes a job.
  *
  * Thread-safety: one run() at a time per instance.
  *
@@ -77,7 +78,7 @@ final class QueueWorker implements Worker
 {
     use MemoryGuard;
 
-    private bool $shouldRun = false;
+    private readonly StopRequest $stopRequest;
     public private(set) string $workerId;
     public private(set) int $processedCount = 0;
     public private(set) int $failedCount = 0;
@@ -100,6 +101,7 @@ final class QueueWorker implements Worker
         ?QueueTelemetry $telemetry = null,
     ) {
         $config ??= new QueueConfiguration();
+        $this->stopRequest = new StopRequest();
         $this->queueName = $config->name;
         $this->minSleepMs = $config->workerMinSleepMs;
         $this->maxSleepMs = $config->workerMaxSleepMs;
@@ -113,7 +115,7 @@ final class QueueWorker implements Worker
     #[\Override]
     public function run(int $maxJobs = 0): void
     {
-        $this->shouldRun = true;
+        $this->stopRequest->begin();
         $this->emit(fn(WorkerEventHandler $events) => $events->onWorkerStarted($this->workerId, $this->queueName));
         $this->metrics?->increment('queue.worker.started');
 
@@ -137,7 +139,7 @@ final class QueueWorker implements Worker
             }
         }
 
-        $this->shouldRun = false;
+        $this->stopRequest->end();
         $this->emit(fn(WorkerEventHandler $events) => $events->onWorkerStopped($this->workerId));
         $this->metrics?->increment('queue.worker.stopped');
         $this->metrics?->gauge('queue.worker.jobs_processed', $this->processedCount);
@@ -187,13 +189,13 @@ final class QueueWorker implements Worker
     #[\Override]
     public function stop(): void
     {
-        $this->shouldRun = false;
+        $this->stopRequest->request();
     }
 
     #[\Override]
     public function isRunning(): bool
     {
-        return $this->shouldRun;
+        return $this->stopRequest->running;
     }
 
 }

@@ -13,6 +13,11 @@ follows [Semantic Versioning](https://semver.org/).
   changing the remaining locked tools or existing quality thresholds. No runtime
   or performance baseline changes.
 
+### Documentation
+
+- The README opens with what the library is for, its use cases and its feature
+  families (Specification 4.11.0 §17.2, E-101).
+
 ## [6.3.0] — 2026-12-23
 
 ### Security

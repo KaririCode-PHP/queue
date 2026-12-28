@@ -27,7 +27,7 @@ use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 
 /**
- * Central orchestrator for job dispatching and processing.
+ * Hands slow work to a worker and sees each job through: run, retried with a delay, or kept as a dead letter.
  *
  * Coordinates the full lifecycle: dispatch → push → pop → middleware
  * pipeline → handler → acknowledge, retry or dead-letter.

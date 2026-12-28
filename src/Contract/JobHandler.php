@@ -7,7 +7,7 @@ namespace KaririCode\Queue\Contract;
 use KaririCode\Queue\Core\JobEnvelope;
 
 /**
- * Processes a specific job type.
+ * Does the work of one job class, such as sending the mail or calling the partner's API.
  *
  * Handlers are registered per job FQCN in the JobQueue.
  * The envelope provides metadata (attempts, priority, timestamps)

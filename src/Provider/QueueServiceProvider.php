@@ -23,7 +23,7 @@ use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 
 /**
- * Factory for bootstrapping the queue subsystem.
+ * Gives an application a working queue and worker, with a time limit and failure classification, with or without a container.
  *
  * Provides sensible defaults for quick setup while allowing
  * full customization via constructor parameters.

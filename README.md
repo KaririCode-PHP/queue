@@ -113,9 +113,12 @@ long job at the points where its handler cooperates. [Drivers](#drivers)
 - **One job at a time**, for blocking code; **fibers**, for several jobs that
   give way to each other in one process; or **an event loop** shared with
   servers and timers. [Workers](#workers)
-- **Shutdown.** Stop after the current job on SIGTERM, SIGINT or SIGQUIT (ext-pcntl), on a
-  cancellation token, after a number of jobs or above a memory limit. A pool
-  stops the workers of one process together and adds up their counters.
+- **Shutdown.** Stop a worker yourself, on a cancellation token or after a number of
+  jobs; `QueueWorker` and the fiber worker also stop above a memory limit. A pool
+  stops the workers of one process together, on SIGTERM, SIGINT or SIGQUIT once you
+  register its signal handlers (ext-pcntl), and adds up their counters. The fiber
+  worker waits up to `workerDrainTimeoutSeconds` (30 by default) for the jobs in
+  flight, then abandons them.
   [Workers](#workers)
 - **Console.** `queue:work` runs a worker in a `kariricode/console` application.
   [From the console](#from-the-console)
@@ -670,6 +673,7 @@ the container when they are bound.
 - A time limit interrupts a job only with ext-pcntl and outside a fiber. Under the fiber and event-loop workers, or without ext-pcntl, a job that never returns holds its worker: give its I/O a timeout ([ADR-008](docs/adr/ADR-008-failure-classification-and-timeouts.md)).
 - `DeduplicationMiddleware` remembers jobs in one process: another worker does not see them. Dispatching has no option for the `dedup_key` and `timeout` stamps; only an envelope pushed through the driver carries them.
 - The package has no recurring schedule, no job chain and no callback at the end of a batch: read the batch's progress, or listen to the job events.
+- A job is as durable as its store. Redis without persistence, or with an eviction policy that may remove any key, can lose waiting jobs; the jobs of `MemoryDriver` end with the process.
 - Dead letters and payloads that do not decode stay in the store: nothing trims them. You can replay a dead letter; to delete one, use the store's own commands.
 - Under `RateLimitedDriver`, a poll of an empty queue spends quota too ([ADR-007](docs/adr/ADR-007-rate-limiting-delegation.md)).
 - Signal handlers are process-wide: registering one replaces any other pcntl handler for that signal ([ADR-001](docs/adr/ADR-001-signal-handler-composition.md)).

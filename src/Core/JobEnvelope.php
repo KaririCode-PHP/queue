@@ -9,7 +9,7 @@ use KaririCode\Queue\Enum\JobPriority;
 use KaririCode\Queue\Enum\JobStatus;
 
 /**
- * Immutable envelope wrapping a Job with dispatch metadata.
+ * One dispatched job with what the queue must know to run it: identity, priority, attempts, delay and context.
  *
  * The envelope travels through the entire lifecycle: dispatch →
  * serialize → driver → deserialize → middleware → handler.

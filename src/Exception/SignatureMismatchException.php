@@ -32,7 +32,34 @@ use KaririCode\Exception\RuntimeException;
  *
  * Example:
  *
- *     $signed->deserialize($tampered);   // SignatureMismatchException QU_4042
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobIdentifier;
+ * use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
+ * use KaririCode\Queue\Core\Serializer\SignedJobSerializer;
+ * use KaririCode\Queue\Exception\QuCode;
+ * use KaririCode\Queue\Exception\SignatureMismatchException;
+ *
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $now = new DateTimeImmutable('2026-03-01 12:00:00');
+ * $envelope = new JobEnvelope(new SendInvoice(42), JobIdentifier::at($now), $now);
+ * $signed = new SignedJobSerializer(new JsonJobSerializer(), str_repeat('k', 32));
+ * $tampered = $signed->serialize($envelope) . ' ';
+ *
+ * try {
+ *     $signed->deserialize($tampered);
+ * } catch (SignatureMismatchException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->errorCode === QuCode::SignatureMismatch);
+ * ```
  *
  * References: ADR-010 (payload integrity); RFC 2104 (HMAC); KaririCode
  * Specification 4.8.1 §8.4; ADR-012, ADR-019.

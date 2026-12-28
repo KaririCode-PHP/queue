@@ -25,12 +25,22 @@ use Psr\Clock\ClockInterface;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\JobQueue;
- *     use KaririCode\Queue\Core\Driver\NullDriver;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\NullDriver;
+ * use KaririCode\Queue\Core\JobQueue;
  *
- *     $driver = new NullDriver();
- *     (new JobQueue($driver))->dispatch(new SendInvoice(42));
- *     assert($driver->pushCount === 1); // accepted, counted and discarded
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $driver = new NullDriver();
+ * (new JobQueue($driver))->dispatch(new SendInvoice(42));
+ *
+ * assert($driver->pushCount === 1);   // accepted, counted and discarded
+ * assert($driver->pop('default') === null);
+ * ```
  *
  * References: ADR-014 (Inspection and Batch Progress in the Driver).
  *

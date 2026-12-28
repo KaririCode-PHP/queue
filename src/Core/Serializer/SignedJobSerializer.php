@@ -34,11 +34,27 @@ use KaririCode\Queue\Exception\WeakSigningKeyException;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
- *     use KaririCode\Queue\Core\Serializer\SignedJobSerializer;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobIdentifier;
+ * use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
+ * use KaririCode\Queue\Core\Serializer\SignedJobSerializer;
  *
- *     // A long random key (short keys are rejected, 4043); tampered payloads fail before decoding
- *     $serializer = new SignedJobSerializer(new JsonJobSerializer([SendInvoice::class]), $_ENV['QUEUE_KEY']);
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $now = new DateTimeImmutable('2026-03-01 12:00:00');
+ * $envelope = new JobEnvelope(new SendInvoice(42), JobIdentifier::at($now), $now);
+ * $key = str_repeat('k', 32);   // in production: a random secret of at least 32 bytes
+ * $serializer = new SignedJobSerializer(new JsonJobSerializer([SendInvoice::class]), $key);
+ * $payload = $serializer->serialize($envelope);
+ *
+ * assert($serializer->deserialize($payload)->job->invoiceId === 42);
+ * assert(strpos($payload, '.') === 64);   // HMAC-SHA256 in hex, then the inner payload
+ * ```
  *
  * References: ADR-010 (Payload Integrity for Serialized Jobs); ADR-012
  * (Exceptions, the QU Code Block 4000–4099 and the Service Provider).

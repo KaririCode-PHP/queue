@@ -32,7 +32,19 @@ use KaririCode\Exception\ConfigurationException;
  *
  * Example:
  *
- *     new DispatchOptions(delaySeconds: -1);   // InvalidDispatchOptionException QU_4025
+ * ```php
+ * use KaririCode\Queue\Exception\InvalidDispatchOptionException;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
+ *
+ * try {
+ *     new DispatchOptions(delaySeconds: -1);
+ * } catch (InvalidDispatchOptionException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->option === 'delaySeconds');
+ * ```
  *
  * References: ADR-011 (parameter objects); KaririCode Specification 4.8.1
  * §8.4; ADR-012, ADR-019.

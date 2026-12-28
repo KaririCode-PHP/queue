@@ -31,7 +31,19 @@ use KaririCode\Exception\ValidationException;
  *
  * Example:
  *
- *     new JobIdentifier('42');   // InvalidIdentifierException QU_4024
+ * ```php
+ * use KaririCode\Queue\Core\JobIdentifier;
+ * use KaririCode\Queue\Exception\InvalidIdentifierException;
+ *
+ * try {
+ *     new JobIdentifier('42');   // such as an id taken from a URL
+ * } catch (InvalidIdentifierException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->value === '42');
+ * ```
  *
  * References: RFC 9562; ADR-015 (monotonic identifiers); KaririCode
  * Specification 4.8.1 §8.4; ADR-012, ADR-019.

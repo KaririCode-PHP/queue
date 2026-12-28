@@ -26,7 +26,21 @@ namespace KaririCode\Queue\Exception;
  *
  * Example:
  *
- *     try { $queue->dispatch($job); } catch (SerializerMisuseException $e) { throw $e; }
+ * ```php
+ * use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
+ * use KaririCode\Queue\Core\Serializer\SignedJobSerializer;
+ * use KaririCode\Queue\Exception\QuCode;
+ * use KaririCode\Queue\Exception\SerializerMisuseException;
+ *
+ * try {
+ *     new SignedJobSerializer(new JsonJobSerializer(), 'short');
+ * } catch (SerializerMisuseException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->errorCode === QuCode::WeakSigningKey);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4; ADR-010; ADR-012, ADR-019.
  *

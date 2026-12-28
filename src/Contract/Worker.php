@@ -25,7 +25,30 @@ namespace KaririCode\Queue\Contract;
  *
  * Example:
  *
- *     $worker->run(maxJobs: 1_000); // returns after 1 000 jobs, a stop() or the memory limit
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Contract\Worker;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Core\Worker\QueueWorker;
+ *
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * function drain(Worker $worker, int $jobs): void
+ * {
+ *     $worker->run(maxJobs: $jobs);   // returns after that many, a stop() or the memory limit
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->dispatch(new SendInvoice(42));
+ * $queue->dispatch(new SendInvoice(43));
+ * drain(new QueueWorker($queue), 2);
+ *
+ * assert($queue->status()->pending === 0);
+ * ```
  *
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/PollingConsumer.html
  *

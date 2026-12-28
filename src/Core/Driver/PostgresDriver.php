@@ -31,10 +31,27 @@ use Psr\Clock\ClockInterface;
  * Use a dedicated session and a serializer restricted to the application's jobs.
  * Thread-safety: one connection per process, no concurrent use with hooked I/O.
  * Side effects: SQL reads and writes, LISTEN during positive-timeout pops.
+ *
  * Example:
  *
- *     $driver = new PostgresDriver($connection, $serializer);
- *     $job = $driver->pop('exports', timeoutSeconds: 2);
+ * ```php
+ * // illustrative: needs a running PostgreSQL server with resources/postgresql.sql installed
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\PostgresDriver;
+ * use KaririCode\Queue\Core\Driver\PostgresDriverOptions;
+ * use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
+ *
+ * final readonly class SendInvoice implements Job {}
+ *
+ * $connection = new \Pdo\Pgsql('pgsql:host=127.0.0.1;dbname=shop', 'shop', getenv('DB_PASSWORD'));
+ * $serializer = new JsonJobSerializer([SendInvoice::class]);
+ * $driver = new PostgresDriver($connection, $serializer, new PostgresDriverOptions(leaseSeconds: 60));
+ *
+ * $reserved = $driver->pop('billing', timeoutSeconds: 2);
+ * if ($reserved !== null) {
+ *     $driver->acknowledge('billing', $reserved);
+ * }
+ * ```
  *
  * References: ADR-023, ADR-014, SPEC-001 §7.
  *

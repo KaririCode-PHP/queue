@@ -32,8 +32,35 @@ use KaririCode\Queue\Core\Worker\QueueWorker;
  *
  * Example:
  *
- *     $console->add(new QueueWorkCommand(static fn(): QueueWorker => $worker, 'mail'));
- *     $console->run('queue:work', new ArrayInput([], ['max-jobs' => '100']), $output);   // php bin/console queue:work --max-jobs=100
+ * ```php
+ * use KaririCode\Console\Core\Application;
+ * use KaririCode\Console\Core\CommandRegistry;
+ * use KaririCode\Console\Core\Input\ArrayInput;
+ * use KaririCode\Console\Core\Output\BufferedOutput;
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Core\Worker\QueueWorker;
+ * use KaririCode\Queue\Integration\Console\QueueWorkCommand;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
+ * use KaririCode\Queue\ValueObject\QueueConfiguration;
+ *
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->dispatch(new SendInvoice(42), new DispatchOptions(queue: 'mail'));
+ * $worker = new QueueWorker($queue, new QueueConfiguration(name: 'mail'));
+ *
+ * $console = new Application(new CommandRegistry());
+ * $console->add(new QueueWorkCommand(static fn (): QueueWorker => $worker, 'mail'));
+ * $output = new BufferedOutput();
+ * $result = $console->run('queue:work', new ArrayInput([], ['max-jobs' => '1']), $output);
+ *
+ * assert($result->isSuccess() && str_contains($output->fetch(), '1 processed'));
+ * ```
  *
  * References: ADR-021; Workers (README).
  *

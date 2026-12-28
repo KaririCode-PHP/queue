@@ -19,8 +19,19 @@ use KaririCode\Queue\Exception\InvalidConfigurationException;
  *
  * Example:
  *
- *     $context = new \KaririCode\Queue\Core\Worker\FiberContext();
- *     $context->restore(['tenant_id' => 'store', 'correlation_id' => 'event-1']);
+ * ```php
+ * use KaririCode\Queue\Core\Worker\FiberContext;
+ *
+ * $context = new FiberContext();
+ * $context->restore(['tenant_id' => 'shop', 'correlation_id' => 'order-881']);
+ * $context->store(DateTimeZone::class, new DateTimeZone('America/Sao_Paulo'));
+ *
+ * assert($context->capture()['tenant_id'] === 'shop');
+ * assert($context->find(DateTimeZone::class)?->getName() === 'America/Sao_Paulo');
+ *
+ * $context->clear();
+ * assert($context->capture() === []);
+ * ```
  *
  * @see https://www.php.net/manual/en/class.weakmap.php
  * @api

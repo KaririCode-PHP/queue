@@ -43,10 +43,29 @@ use Psr\Clock\ClockInterface;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\Middleware\DeduplicationMiddleware;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobIdentifier;
+ * use KaririCode\Queue\Core\Middleware\DeduplicationMiddleware;
  *
- *     // A job that already succeeded is skipped when it is delivered again within the hour
- *     $queue->addMiddleware(new DeduplicationMiddleware(ttlSeconds: 3600.0));
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $now = new DateTimeImmutable('2026-03-01 12:00:00');
+ * $envelope = new JobEnvelope(new SendInvoice(42), JobIdentifier::at($now), $now);
+ * $payment = $envelope->withStamp('dedup_key', 'invoice-42');
+ *
+ * $middleware = new DeduplicationMiddleware(ttlSeconds: 3600.0);
+ * $runs = 0;
+ * $handler = function (JobEnvelope $envelope) use (&$runs): void { ++$runs; };
+ * $middleware->process($payment, $handler);
+ * $middleware->process($payment, $handler);   // delivered again within the hour: skipped
+ *
+ * assert($runs === 1);
+ * ```
  *
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/IdempotentReceiver.html
  *

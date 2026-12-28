@@ -31,7 +31,19 @@ use Throwable;
  *
  * Example:
  *
- *     $inspector->peek('mail', limit: 10);   // Redis is down: OperationFailedException QU_4014
+ * ```php
+ * use KaririCode\Queue\Exception\OperationFailedException;
+ *
+ * // A driver throws it when its backend fails an inspection, a move or a batch read
+ * try {
+ *     throw OperationFailedException::onQueue('peek', 'mail', new RuntimeException('gone'));
+ * } catch (OperationFailedException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->operation === 'peek' && $refused->queueName === 'mail');
+ * ```
  *
  * References: ADR-009; ADR-014; KaririCode Specification 4.8.1 §8.4;
  * ADR-012, ADR-019.

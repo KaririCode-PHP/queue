@@ -30,7 +30,20 @@ use KaririCode\Exception\ConfigurationException;
  *
  * Example:
  *
- *     new SignedJobSerializer($inner, key: 'short');   // WeakSigningKeyException QU_4043
+ * ```php
+ * use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
+ * use KaririCode\Queue\Core\Serializer\SignedJobSerializer;
+ * use KaririCode\Queue\Exception\WeakSigningKeyException;
+ *
+ * try {
+ *     new SignedJobSerializer(new JsonJobSerializer(), key: 'short');
+ * } catch (WeakSigningKeyException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->length === 5 && $refused->minimum === 32);
+ * ```
  *
  * References: ADR-010; NIST SP 800-107 (HMAC key length); KaririCode
  * Specification 4.8.1 §8.4; ADR-012, ADR-019.

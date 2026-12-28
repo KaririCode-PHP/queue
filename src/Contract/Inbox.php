@@ -14,9 +14,33 @@ use KaririCode\Queue\ValueObject\InboxKey;
  * Thread-safety: one transaction owner per connection, uniqueness in storage.
  * Side effects: commit the receipt and effect together or roll back both.
  * References: ADR-022, Idempotent Receiver, Enterprise Integration Patterns.
+ *
  * Example:
  *
- *     $applied = $inbox->once($key, $updateBalance);
+ * ```php
+ * use KaririCode\Queue\Contract\Inbox;
+ * use KaririCode\Queue\ValueObject\InboxKey;
+ *
+ * $inbox = new class implements Inbox {
+ *     private array $seen = [];   // production: a unique row, committed with the effect
+ *
+ *     public function once(InboxKey $key, Closure $effect): bool
+ *     {
+ *         $id = implode('|', [$key->tenantId, $key->consumer, $key->operation, $key->businessId]);
+ *         if (isset($this->seen[$id])) {
+ *             return false;
+ *         }
+ *         $effect();
+ *         return $this->seen[$id] = true;
+ *     }
+ * };
+ * $balance = 0;
+ * $key = new InboxKey('shop', 'billing', 'capture', 'payment-42');
+ * $credit = function () use (&$balance): void { $balance += 1990; };
+ *
+ * assert($inbox->once($key, $credit) === true);
+ * assert($inbox->once($key, $credit) === false && $balance === 1990);
+ * ```
  *
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/IdempotentReceiver.html
  * @api

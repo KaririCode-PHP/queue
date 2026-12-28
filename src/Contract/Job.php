@@ -29,12 +29,21 @@ namespace KaririCode\Queue\Contract;
  *
  * Example:
  *
- *     use KaririCode\Queue\Contract\Job;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
  *
- *     final readonly class SendInvoice implements Job
- *     {
- *         public function __construct(public int $invoiceId) {}
- *     }
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $envelope = $queue->dispatch(new SendInvoice(42));
+ *
+ * assert($envelope->job->invoiceId === 42);
+ * ```
  *
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/CommandMessage.html
  *

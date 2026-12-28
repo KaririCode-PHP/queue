@@ -33,7 +33,20 @@ use Throwable;
  *
  * Example:
  *
- *     $serializer->deserialize('not json');   // DecodeFailedException QU_4041
+ * ```php
+ * use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
+ * use KaririCode\Queue\Exception\DecodeFailedException;
+ * use KaririCode\Queue\Exception\QuCode;
+ *
+ * try {
+ *     (new JsonJobSerializer())->deserialize('not json');
+ * } catch (DecodeFailedException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->errorCode === QuCode::DecodeFailed);
+ * ```
  *
  * References: ADR-010 (payload integrity); KaririCode Specification 4.8.1
  * §8.4; ADR-012, ADR-019.

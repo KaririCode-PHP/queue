@@ -26,13 +26,36 @@ use KaririCode\Queue\Contract\Stoppable;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\Core\Cancellation\CancellationSource;
- *     use KaririCode\Queue\Integration\CancellationBridge;
+ * ```php
+ * use KaririCode\EventLoop\Core\Cancellation\CancellationSource;
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Contract\JobHandler;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Core\Worker\QueueWorker;
+ * use KaririCode\Queue\Integration\CancellationBridge;
  *
- *     $source = new CancellationSource();
- *     CancellationBridge::bind($worker, $source->token);
- *     // later, from a signal handler or a deadline:
- *     $source->cancel(); // the worker finishes the current job, then stops
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $source = new CancellationSource();
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->registerHandler(SendInvoice::class, new class ($source) implements JobHandler {
+ *     public function __construct(private CancellationSource $source) {}
+ *     public function handle(Job $job, JobEnvelope $envelope): void { $this->source->cancel(); }
+ * });
+ * $queue->dispatch(new SendInvoice(42));
+ * $queue->dispatch(new SendInvoice(43));
+ *
+ * $worker = new QueueWorker($queue);
+ * CancellationBridge::bind($worker, $source->token);
+ * $worker->run();   // bind a running or about to run worker: run() forgets an earlier stop()
+ *
+ * assert($worker->processedCount === 1);
+ * ```
  *
  * Bridge: Queue → EventLoop (suggest dependency).
  *

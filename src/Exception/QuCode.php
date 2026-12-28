@@ -27,11 +27,21 @@ use KaririCode\Exception\ErrorCode;
  *
  * Example:
  *
- *     try {
- *         $queue->dispatch($job);
- *     } catch (DriverFailureException $e) {
- *         $e->errorCode;   // QuCode::PushFailed (4010)
- *     }
+ * ```php
+ * use KaririCode\Queue\Exception\QuCode;
+ * use KaririCode\Queue\Exception\QueueException;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
+ *
+ * try {
+ *     new DispatchOptions(delaySeconds: -1);
+ * } catch (QueueException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->errorCode === QuCode::InvalidDispatchOption);
+ * assert(QuCode::prefix() === 'QU' && QuCode::InvalidDispatchOption->value === 4025);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4; kariricode/exception
  * ErrorCode and CODE-BLOCKS.md; ADR-012, ADR-019.

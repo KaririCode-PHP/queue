@@ -62,12 +62,41 @@ use Random\Randomizer;
  *
  * Example:
  *
- *     use KaririCode\Queue\ValueObject\QueueConfiguration;
- *     use KaririCode\Queue\Core\Worker\FiberQueueWorker;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Contract\JobHandler;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Core\Worker\FiberQueueWorker;
+ * use KaririCode\Queue\Core\Worker\JobFibers;
  *
- *     $worker = new FiberQueueWorker($queue, new QueueConfiguration(workerConcurrency: 16));
- *     $queue->registerHandler(ImportFeed::class, new ImportFeedHandler($worker->jobFibers)); // it calls cooperate()
- *     $worker->run();
+ * final readonly class ImportFeed implements Job
+ * {
+ *     public function __construct(public string $feed) {}
+ * }
+ *
+ * $log = new ArrayObject();
+ * $fibers = new JobFibers();
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->registerHandler(ImportFeed::class, new class ($fibers, $log) implements JobHandler {
+ *     public function __construct(private JobFibers $fibers, private ArrayObject $log) {}
+ *     public function handle(Job $job, JobEnvelope $envelope): void
+ *     {
+ *         foreach ([1, 2] as $page) {
+ *             $this->log[] = "{$job->feed}{$page}";
+ *             $this->fibers->cooperate();   // the worker runs other jobs in between
+ *         }
+ *     }
+ * });
+ * $queue->dispatch(new ImportFeed('a'));
+ * $queue->dispatch(new ImportFeed('b'));
+ *
+ * $worker = new FiberQueueWorker($queue, jobFibers: $fibers);
+ * $worker->run(maxJobs: 2);
+ *
+ * assert($log->getArrayCopy() === ['a1', 'b1', 'a2', 'b2']);
+ * ```
  *
  * @see https://www.php.net/manual/en/language.fibers.php
  *

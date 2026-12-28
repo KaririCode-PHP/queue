@@ -20,10 +20,25 @@ namespace KaririCode\Queue\Enum;
  *
  * Example:
  *
- *     use KaririCode\Queue\Enum\JobPriority;
- *     use KaririCode\Queue\ValueObject\DispatchOptions;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Enum\JobPriority;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
  *
- *     $queue->dispatch(new SendPasswordReset($email), new DispatchOptions(priority: JobPriority::High));
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->dispatch(new SendInvoice(42));
+ * $queue->dispatch(new SendInvoice(43), new DispatchOptions(priority: JobPriority::High));
+ *
+ * assert($queue->tryPop()?->job->invoiceId === 43);
+ * assert(JobPriority::High->value > JobPriority::Normal->value);
+ * ```
  *
  * References: ADR-011 (Complexity Budgets and Parameter Objects).
  *

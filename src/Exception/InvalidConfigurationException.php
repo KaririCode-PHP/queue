@@ -30,7 +30,19 @@ use KaririCode\Exception\ConfigurationException;
  *
  * Example:
  *
- *     new QueueConfiguration(workerConcurrency: 0);   // InvalidConfigurationException QU_4001
+ * ```php
+ * use KaririCode\Queue\Exception\InvalidConfigurationException;
+ * use KaririCode\Queue\ValueObject\QueueConfiguration;
+ *
+ * try {
+ *     new QueueConfiguration(workerConcurrency: 0);
+ * } catch (InvalidConfigurationException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->setting === 'workerConcurrency');
+ * ```
  *
  * References: ADR-011 (parameter objects); ADR-014 (inspection);
  * ADR-021 (recipe); KaririCode Specification 4.8.1 §8.4; ADR-012, ADR-019.

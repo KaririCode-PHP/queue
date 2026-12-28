@@ -24,11 +24,32 @@ use KaririCode\Queue\Core\JobEnvelope;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\Middleware\LoggingMiddleware;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Contract\JobHandler;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Core\Middleware\LoggingMiddleware;
  *
- *     $queue->addMiddleware(new LoggingMiddleware(static function (string $message, array $context) use ($logger): void {
- *         $logger->info($message, $context); // e.g. a PSR-3 logger
- *     }));
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $log = [];
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->addMiddleware(new LoggingMiddleware(
+ *     function (string $message, array $context) use (&$log): void { $log[] = $message; },
+ * ));
+ * $queue->registerHandler(SendInvoice::class, new class implements JobHandler {
+ *     public function handle(Job $job, JobEnvelope $envelope): void {}
+ * });
+ * $queue->dispatch(new SendInvoice(42));
+ * $queue->processNext();
+ *
+ * assert($log === ['Processing job', 'Job completed']);
+ * ```
  *
  * References: ADR-004 (Middleware Pipeline over Stamp and Trait Patterns).
  *

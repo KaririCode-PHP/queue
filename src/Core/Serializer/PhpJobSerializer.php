@@ -31,10 +31,25 @@ use KaririCode\Queue\Exception\EncodeFailedException;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\Serializer\PhpJobSerializer;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobIdentifier;
+ * use KaririCode\Queue\Core\Serializer\PhpJobSerializer;
  *
- *     // unserialize() limited to the listed classes; sign payloads that cross a trust boundary
- *     $serializer = new PhpJobSerializer([SendInvoice::class]);
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $now = new DateTimeImmutable('2026-03-01 12:00:00');
+ * $envelope = new JobEnvelope(new SendInvoice(42), JobIdentifier::at($now), $now);
+ * // unserialize() is limited to the listed classes; sign payloads that cross a trust boundary
+ * $serializer = new PhpJobSerializer([SendInvoice::class]);
+ * $restored = $serializer->deserialize($serializer->serialize($envelope));
+ *
+ * assert($restored->id->equals($envelope->id) && $restored->job->invoiceId === 42);
+ * ```
  *
  * References: ADR-010 (Payload Integrity for Serialized Jobs).
  *

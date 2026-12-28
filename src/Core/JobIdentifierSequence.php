@@ -32,9 +32,17 @@ use Random\Randomizer;
  *
  * Example:
  *
- *     $ids = new JobIdentifierSequence();
- *     $first = $ids->next($clock->now());
- *     $second = $ids->next($clock->now()); // sorts after $first
+ * ```php
+ * use KaririCode\Queue\Core\JobIdentifierSequence;
+ *
+ * $ids = new JobIdentifierSequence();
+ * $now = new DateTimeImmutable('2026-03-01 12:00:00');
+ *
+ * $first = $ids->next($now);
+ * $second = $ids->next($now);   // the same millisecond still sorts after
+ *
+ * assert(strcmp($second->value, $first->value) > 0);
+ * ```
  *
  * References: ADR-015 (Monotonic Identifiers); RFC 9562, §6.2.
  *

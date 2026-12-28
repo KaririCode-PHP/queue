@@ -45,12 +45,27 @@ use KaririCode\Queue\ValueObject\QueueTelemetry;
  *
  * Example:
  *
- *     use KaririCode\Queue\Provider\QueueServiceProvider;
- *     use KaririCode\Queue\ValueObject\QueueConfiguration;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Contract\JobHandler;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Provider\QueueServiceProvider;
  *
- *     $queue = QueueServiceProvider::create(driver: $driver); // without a container
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
  *
- *     (new QueueServiceProvider(new QueueConfiguration(name: 'mail')))->register($container); // with one
+ * $queue = QueueServiceProvider::create();   // no container: memory driver, timeout and retry
+ * $queue->registerHandler(SendInvoice::class, new class implements JobHandler {
+ *     public function handle(Job $job, JobEnvelope $envelope): void {}
+ * });
+ * $queue->dispatch(new SendInvoice(42));
+ * $worker = QueueServiceProvider::createWorker($queue);
+ * $worker->run(maxJobs: 1);
+ *
+ * assert($worker->processedCount === 1 && $worker->failedCount === 0);
+ * ```
  *
  * @see https://github.com/KaririCode-PHP/contract
  *

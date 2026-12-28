@@ -28,7 +28,29 @@ namespace KaririCode\Queue\Contract;
  *
  * Example:
  *
- *     $worker->stop(); // the job in progress finishes, then run() returns
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Contract\JobHandler;
+ * use KaririCode\Queue\Contract\Stoppable;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Core\Worker\QueueWorker;
+ *
+ * final readonly class SendInvoice implements Job {}
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $worker = new QueueWorker($queue);
+ * $queue->registerHandler(SendInvoice::class, new class ($worker) implements JobHandler {
+ *     public function __construct(private Stoppable $worker) {}
+ *     public function handle(Job $job, JobEnvelope $envelope): void { $this->worker->stop(); }
+ * });
+ * $queue->dispatch(new SendInvoice());
+ * $queue->dispatch(new SendInvoice());
+ * $worker->run();   // returns after the job that asked for the stop
+ *
+ * assert($worker->processedCount === 1 && $queue->status()->pending === 1);
+ * ```
  *
  * @see https://www.php.net/manual/en/function.pcntl-signal.php
  *

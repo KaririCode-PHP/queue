@@ -20,9 +20,42 @@ use KaririCode\Queue\ValueObject\InboxKey;
  * Authenticate tenant identity before producing the event.
  * Thread-safety: give each concurrent transaction its own connection.
  * Side effects: one inbox receipt and its effect, or neither on rollback.
+ *
  * Example:
  *
- *     $queue->registerHandler(OutboxJob::class, $consumer);
+ * ```php
+ * use KaririCode\Queue\Contract\Inbox;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobIdentifier;
+ * use KaririCode\Queue\Integration\OutboxConsumer;
+ * use KaririCode\Queue\Integration\OutboxJob;
+ * use KaririCode\Queue\ValueObject\InboxKey;
+ *
+ * $inbox = new class implements Inbox {
+ *     public array $keys = [];
+ *     public function once(InboxKey $key, Closure $effect): bool
+ *     {
+ *         $this->keys[] = $key;
+ *         $effect();
+ *         return true;
+ *     }
+ * };
+ * $payload = json_encode([
+ *     'eventId' => 'ev-1', 'eventType' => 'order.paid',
+ *     'tenantId' => 'shop', 'correlationId' => 'order-881',
+ * ]);
+ * $job = new OutboxJob('ev-1', 'order.paid', $payload);
+ *
+ * $paid = [];
+ * $consumer = new OutboxConsumer($inbox, 'billing', [
+ *     'order.paid' => function (OutboxJob $job) use (&$paid): void { $paid[] = $job->eventId; },
+ * ]);
+ * $now = new DateTimeImmutable('2026-03-01 12:00:00');
+ * $envelope = new JobEnvelope($job, JobIdentifier::at($now), $now, context: $job->context());
+ * $consumer->handle($job, $envelope);
+ *
+ * assert($paid === ['ev-1'] && $inbox->keys[0]->businessId === 'ev-1');
+ * ```
  *
  * References: ADR-022, SPEC-001 §11.
  *

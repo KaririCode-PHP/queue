@@ -39,10 +39,26 @@ use Psr\Clock\ClockInterface;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\JobQueue;
- *     use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Enum\JobPriority;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
  *
- *     $queue = new JobQueue(new MemoryDriver()); // tests and single-process scripts: nothing is shared or kept
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $driver = new MemoryDriver();   // nothing is shared between processes or kept after exit
+ * $queue = new JobQueue($driver);
+ * $queue->dispatch(new SendInvoice(42), new DispatchOptions(priority: JobPriority::Low));
+ * $queue->dispatch(new SendInvoice(43), new DispatchOptions(priority: JobPriority::Critical));
+ *
+ * assert($driver->size('default') === 2);
+ * assert($driver->pop('default')?->job->invoiceId === 43);
+ * ```
  *
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/PointToPointChannel.html
  *

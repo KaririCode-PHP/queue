@@ -54,13 +54,30 @@ use Random\Randomizer;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\LoopFactory;
- *     use KaririCode\Queue\Integration\EventLoopWorker;
- *     use KaririCode\Queue\ValueObject\QueueConfiguration;
+ * ```php
+ * use KaririCode\EventLoop\LoopFactory;
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Integration\EventLoopWorker;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
+ * use KaririCode\Queue\ValueObject\QueueConfiguration;
  *
- *     $loop = LoopFactory::create();
- *     (new EventLoopWorker($loop, $queue, new QueueConfiguration(name: 'billing')))->start();
- *     $loop->run(); // polls the queue between the loop's other work
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->dispatch(new SendInvoice(42), new DispatchOptions(queue: 'billing'));
+ * $loop = LoopFactory::create();
+ *
+ * $worker = new EventLoopWorker($loop, $queue, new QueueConfiguration(name: 'billing'));
+ * $worker->start(maxJobs: 1);   // without a limit it polls until stop()
+ * $loop->run();
+ *
+ * assert($worker->processedCount === 1 && !$worker->isRunning());
+ * ```
  *
  * @see https://github.com/KaririCode-PHP/eventloop
  *

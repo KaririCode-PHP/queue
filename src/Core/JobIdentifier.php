@@ -38,10 +38,15 @@ use Random\Randomizer;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\JobIdentifier;
+ * ```php
+ * use KaririCode\Queue\Core\JobIdentifier;
  *
- *     $id = JobIdentifier::at($clock->now());                            // a new UUIDv7
- *     $known = new JobIdentifier('01920f3e-5a4b-7c3d-9e8f-0a1b2c3d4e5f'); // validates an existing one
+ * $id = JobIdentifier::at(new DateTimeImmutable('2026-03-01 12:00:00'));   // a new UUIDv7
+ * $known = new JobIdentifier('01920F3E-5A4B-7C3D-9E8F-0A1B2C3D4E5F');
+ *
+ * assert($id->value[14] === '7');
+ * assert($known->value === '01920f3e-5a4b-7c3d-9e8f-0a1b2c3d4e5f');   // kept in lowercase
+ * ```
  *
  * @see https://www.rfc-editor.org/rfc/rfc9562
  *

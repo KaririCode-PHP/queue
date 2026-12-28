@@ -31,7 +31,20 @@ use Throwable;
  *
  * Example:
  *
- *     $driver->pop('mail');   // Redis is down: PopFailedException QU_4011
+ * ```php
+ * use KaririCode\Queue\Exception\PopFailedException;
+ * use KaririCode\Queue\Exception\QuCode;
+ *
+ * // A driver throws it when it cannot take the next job
+ * try {
+ *     throw PopFailedException::onQueue('mail', new RuntimeException('connection lost'));
+ * } catch (PopFailedException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->queueName === 'mail' && $refused->errorCode === QuCode::PopFailed);
+ * ```
  *
  * References: ADR-009; ADR-010 (payload integrity); KaririCode
  * Specification 4.8.1 §8.4; ADR-012, ADR-019.

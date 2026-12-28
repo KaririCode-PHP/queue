@@ -52,11 +52,43 @@ use Psr\Clock\ClockInterface;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\Driver\RedisDriver;
- *     use KaririCode\Queue\Integration\RateLimitedDriver;
+ * ```php
+ * use KaririCode\Contract\Resilience\RateLimitDecision;
+ * use KaririCode\Contract\Resilience\RateLimiter;
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Integration\RateLimitedDriver;
  *
- *     // $rateLimiter: any KaririCode\Contract\Resilience\RateLimiter, e.g. from kariricode/rate-limiter
- *     $driver = new RateLimitedDriver(new RedisDriver($redis), $rateLimiter, keyPrefix: 'queue:');
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * // Any Resilience RateLimiter will do, such as one of kariricode/rate-limiter
+ * $limiter = new class implements RateLimiter {
+ *     private int $left = 1;
+ *     public function attempt(string $key, int $cost = 1): RateLimitDecision
+ *     {
+ *         return $this->peek($key);
+ *     }
+ *     public function reset(string $key): void {}
+ *     public function peek(string $key): RateLimitDecision
+ *     {
+ *         return new class ($this->left-- > 0) implements RateLimitDecision {
+ *             public int $limit = 1, $remaining = 0, $retryAfter = 60, $resetAfter = 60;
+ *             public function __construct(public bool $allowed) {}
+ *         };
+ *     }
+ * };
+ * $driver = new RateLimitedDriver(new MemoryDriver(), $limiter);
+ * $queue = new JobQueue($driver);
+ * $queue->dispatch(new SendInvoice(42));
+ * $queue->dispatch(new SendInvoice(43));
+ *
+ * assert($driver->pop('default') !== null);
+ * assert($driver->pop('default') === null && $driver->size('default') === 1);   // throttled
+ * ```
  *
  * @see https://github.com/KaririCode-PHP/contract
  *

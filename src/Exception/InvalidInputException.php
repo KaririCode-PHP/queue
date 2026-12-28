@@ -26,7 +26,20 @@ namespace KaririCode\Queue\Exception;
  *
  * Example:
  *
- *     try { $id = new JobIdentifier($text); } catch (InvalidInputException $e) { return $notFound; }
+ * ```php
+ * use KaririCode\Queue\Core\JobIdentifier;
+ * use KaririCode\Queue\Exception\InvalidInputException;
+ * use KaririCode\Queue\Exception\QuCode;
+ *
+ * try {
+ *     new JobIdentifier('not-a-uuid');
+ * } catch (InvalidInputException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->errorCode === QuCode::InvalidIdentifier);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4; ADR-011, ADR-015; ADR-012,
  * ADR-019.

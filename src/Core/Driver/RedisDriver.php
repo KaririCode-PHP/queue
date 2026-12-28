@@ -93,15 +93,31 @@ use Psr\Clock\ClockInterface;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\Driver\RedisDriver;
- *     use KaririCode\Queue\Core\Driver\RedisDriverOptions;
- *     use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
- *     use KaririCode\Queue\Core\Serializer\SignedJobSerializer;
+ * ```php
+ * // illustrative: needs ext-redis and a running Redis server
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\RedisDriver;
+ * use KaririCode\Queue\Core\Driver\RedisDriverOptions;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
+ * use KaririCode\Queue\Core\Serializer\SignedJobSerializer;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
  *
- *     $redis = new \Redis();
- *     $redis->connect('127.0.0.1');
- *     $serializer = new SignedJobSerializer(new JsonJobSerializer([SendInvoice::class]), $signingKey);
- *     $driver = new RedisDriver($redis, $serializer, new RedisDriverOptions(prefix: 'app:', leaseSeconds: 300));
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $redis = new \Redis();
+ * $redis->connect('127.0.0.1');
+ * $serializer = new SignedJobSerializer(
+ *     new JsonJobSerializer([SendInvoice::class]),
+ *     getenv('QUEUE_KEY'),
+ * );
+ * $options = new RedisDriverOptions(prefix: 'shop:', leaseSeconds: 300);
+ * $queue = new JobQueue(new RedisDriver($redis, $serializer, $options));
+ * $queue->dispatch(new SendInvoice(42), new DispatchOptions(queue: 'billing'));
+ * ```
  *
  * @see https://redis.io/docs/latest/develop/interact/programmability/eval-intro/
  *

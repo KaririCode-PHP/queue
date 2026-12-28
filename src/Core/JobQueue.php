@@ -78,14 +78,30 @@ use KaririCode\Queue\ValueObject\QueueTelemetry;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\JobQueue;
- *     use KaririCode\Queue\Core\Driver\MemoryDriver;
- *     use KaririCode\Queue\ValueObject\DispatchOptions;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Contract\JobHandler;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
  *
- *     $queue = new JobQueue(new MemoryDriver());
- *     $queue->registerHandler(SendInvoice::class, new SendInvoiceHandler());
- *     $queue->dispatch(new SendInvoice(42), new DispatchOptions(queue: 'billing', maxRetries: 5));
- *     $result = $queue->processNext('billing'); // one job through the middleware and its handler
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->registerHandler(SendInvoice::class, new class implements JobHandler {
+ *     public function handle(Job $job, JobEnvelope $envelope): void {}
+ * });
+ * $queue->dispatch(new SendInvoice(42), new DispatchOptions(queue: 'billing', maxRetries: 5));
+ *
+ * $result = $queue->processNext('billing');   // one job through middleware and handler
+ *
+ * assert($result !== null && $result->success);
+ * assert($queue->status('billing')->total === 0);
+ * ```
  *
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/DeadLetterChannel.html
  *

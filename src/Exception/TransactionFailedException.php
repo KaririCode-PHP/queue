@@ -31,7 +31,19 @@ use KaririCode\Exception\RuntimeException;
  *
  * Example:
  *
- *     $queue->dispatch($job);   // EXEC returns no replies: TransactionFailedException QU_4017
+ * ```php
+ * use KaririCode\Queue\Exception\TransactionFailedException;
+ *
+ * // RedisDriver throws it when Redis aborts a MULTI/EXEC
+ * try {
+ *     throw TransactionFailedException::aborted('push', 'mail', 'EXECABORT');
+ * } catch (TransactionFailedException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->operation === 'push' && $refused->redisError === 'EXECABORT');
+ * ```
  *
  * References: ADR-009; KaririCode Specification 4.8.1 §8.4; ADR-012,
  * ADR-019.

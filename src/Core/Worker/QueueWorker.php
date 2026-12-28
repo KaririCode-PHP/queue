@@ -40,10 +40,32 @@ use Random\Randomizer;
  *
  * Example:
  *
- *     use KaririCode\Queue\ValueObject\QueueConfiguration;
- *     use KaririCode\Queue\Core\Worker\QueueWorker;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Contract\JobHandler;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Core\Worker\QueueWorker;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
+ * use KaririCode\Queue\ValueObject\QueueConfiguration;
  *
- *     (new QueueWorker($queue, new QueueConfiguration(name: 'billing', workerMemoryLimitMb: 256)))->run();
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->registerHandler(SendInvoice::class, new class implements JobHandler {
+ *     public function handle(Job $job, JobEnvelope $envelope): void {}
+ * });
+ * $queue->dispatch(new SendInvoice(42), new DispatchOptions(queue: 'billing'));
+ *
+ * $worker = new QueueWorker($queue, new QueueConfiguration(name: 'billing'));
+ * $worker->run(maxJobs: 1);   // without a limit it polls until stop()
+ *
+ * assert($worker->processedCount === 1 && $worker->failedCount === 0);
+ * ```
  *
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/PollingConsumer.html
  *

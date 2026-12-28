@@ -405,8 +405,8 @@ the queue is empty they wait `workerMinSleepMs`, multiplied by
 `processedCount` and `failedCount` keep the totals.
 
 `stop()` MAY be called at any time and ends one run: the run in progress,
-or the next one when none is. That run takes no job, and reports its start and
-its stop as usual. Until another run begins, a `stop()` repeated after one that
+or the next one when none is. In the second case the run takes no job, and
+reports its start and its stop as usual. Until another run begins, a `stop()` repeated after one that
 ended a run changes nothing; the next `run()` or `start()` is an ordinary one.
 
 ### 9.2 QueueWorker

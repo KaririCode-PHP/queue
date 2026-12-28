@@ -12,25 +12,34 @@ follows [Semantic Versioning](https://semver.org/).
   runs.** The redelivery was skipped and acknowledged, which removed the job from
   the store: if the first run then failed, there was nothing to retry or
   dead-letter. The redelivery now goes back to the queue, counted as
-  `queue.job.redelivery_deferred`.
+  `queue.job.redelivery_deferred`. Its `JobResult` is a failure (`STALE_LEASE`), so
+  the worker's `failedCount` includes it.
 - **A stored job that PHP cannot restore no longer comes back for ever.** An object
   of a class outside `allowedClasses` in `PhpJobSerializer`, or a value that does
   not fit a typed property of the job, raised a `TypeError` that the drivers did
   not expect. It is now a `MalformedPayloadException` (4041), and the payload goes
-  to the poison list on Redis, or is marked poison on PostgreSQL.
+  to the poison list on Redis, or is marked poison on PostgreSQL. The same happens
+  when the job's own `__unserialize()` or `__wakeup()` throws, when an envelope of
+  `PhpJobSerializer` lacks a field, and when a payload in Redis names another job
+  than the record that holds it. `DecodeFailedException::ofAnotherRecord()` is new.
 - **A `stop()` before `run()` or `start()` is no longer forgotten.** The next run
   ends without taking a job, and the one after it works as usual. A
   `CancellationBridge` bound to a token that is already cancelled now stops the
-  worker.
+  worker. **Check code that calls `stop()` or `WorkerPool::stopAll()` after a run
+  that ended by itself**, at `maxJobs` or the memory limit: that call did nothing
+  before, and now the next `run()` or `start()` of the same worker takes no job.
+
+- `queue:work` keeps a SIGTERM or SIGINT that comes while the container builds the
+  worker: it ends without taking a job.
+- `JobIdentifier` refuses a UUID with a line break after it.
 
 ### Changed
 
 - `composer security` also runs the tests that put a fault into a security control
   and expect a refusal: `kcode test --group=fail-closed`.
-- Adopt signed KaririCode DevKit 1.14.0 and its first-party cognitive complexity rule
-  (Specification 4.10.1, §13, E-099), replacing the abandoned dependency without
-  changing the remaining locked tools or existing quality thresholds. No runtime
-  or performance baseline changes.
+- Development only: KaririCode DevKit 1.14.0 runs the gates, and its own cognitive
+  complexity check replaces an abandoned dependency. The limits are unchanged; the
+  instruction baseline of the dispatch lane was measured again on PHP 8.4.28.
 
 ### Documentation
 

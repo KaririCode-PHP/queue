@@ -15,6 +15,7 @@ use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
 use KaririCode\Queue\Enum\DriverCapability;
 use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Exception\AcknowledgeFailedException;
+use KaririCode\Queue\Exception\DecodeFailedException;
 use KaririCode\Queue\Exception\DriverFailureException;
 use KaririCode\Queue\Exception\InvalidConfigurationException;
 use KaririCode\Queue\Exception\MalformedPayloadException;
@@ -461,7 +462,7 @@ final class RedisDriver implements QueueDriver, LeaseHeartbeat
         [$jobId, $payload, $deliveries, $receipt] = $reservation;
 
         try {
-            $envelope = $this->serializer->deserialize($payload);
+            $envelope = $this->decode($jobId, $payload);
         } catch (MalformedPayloadException $exception) {
             $this->quarantine(queueName: $queueName, jobId: $jobId, payload: $payload, receipt: $receipt);
 
@@ -472,6 +473,14 @@ final class RedisDriver implements QueueDriver, LeaseHeartbeat
             $this->deadlines[$envelope->id] = $started + $this->intervalNs();
         }
         return $this->accountForCrashedDeliveries(queueName: $queueName, envelope: $envelope->withLeaseReceipt($receipt), deliveries: $deliveries);
+    }
+
+    /** The job of a record. One that names another identifier could never be settled: its acknowledgement would go there. */
+    private function decode(string $jobId, string $payload): JobEnvelope
+    {
+        $envelope = $this->serializer->deserialize($payload);
+
+        return $envelope->id->value === $jobId ? $envelope : throw DecodeFailedException::ofAnotherRecord();
     }
 
     #[\Override]

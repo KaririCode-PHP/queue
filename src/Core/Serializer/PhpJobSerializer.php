@@ -11,6 +11,7 @@ use KaririCode\Queue\Enum\JobPriority;
 use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Exception\DecodeFailedException;
 use KaririCode\Queue\Exception\EncodeFailedException;
+use KaririCode\Queue\Exception\InvalidIdentifierException;
 
 /**
  * Native PHP serialization of the whole envelope.
@@ -22,7 +23,8 @@ use KaririCode\Queue\Exception\EncodeFailedException;
  *
  * Preconditions: deserialize() reads payloads this serializer wrote; with
  * $allowedClasses only those job classes are instantiated, besides the
- * envelope's own.
+ * envelope's own. An envelope with a field missing, or whose identifier is no
+ * lowercase UUID, is refused (4041).
  *
  * Thread-safety: stateless.
  *
@@ -100,6 +102,20 @@ final class PhpJobSerializer implements JobSerializer
             throw DecodeFailedException::envelopeNotAllowed();
         }
 
-        return $result;
+        return self::whole($result);
+    }
+
+    /** unserialize() leaves a field that the payload does not name without a value, and takes any text as identifier. */
+    private static function whole(JobEnvelope $envelope): JobEnvelope
+    {
+        try {
+            // Reads every field. A payload written before lease receipts has none.
+            $whole = $envelope->withLeaseReceipt($envelope->leaseReceipt ?? null);
+            $valid = $whole->id->equals(new JobIdentifier($whole->id->value));
+        } catch (\Error|InvalidIdentifierException $invalid) {
+            throw DecodeFailedException::fieldInvalid($invalid);
+        }
+
+        return $valid ? $whole : throw DecodeFailedException::envelopeNotAllowed();
     }
 }

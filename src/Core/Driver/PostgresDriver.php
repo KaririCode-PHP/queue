@@ -462,7 +462,7 @@ final class PostgresDriver implements QueueDriver, LeaseHeartbeat
         }
         $job = $this->serializer->deserialize($bytes);
         if ($job->id->value !== $row['job_id'] || $job->batchId !== $row['batch_id']) {
-            throw DecodeFailedException::jobNotAllowed();
+            throw DecodeFailedException::ofAnotherRecord();
         }
 
         return $job->withLeaseReceipt(null);

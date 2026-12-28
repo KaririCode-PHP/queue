@@ -493,8 +493,8 @@ process manager. `WorkerPool` groups the workers of one process to stop them
 together, on demand or on SIGTERM, SIGINT and SIGQUIT (`GracefulShutdown`,
 through async-primitives' `SignalHandler`), and sums their counters.
 `CancellationBridge::bind($worker, $token)` stops a worker when an event-loop
-cancellation token is cancelled. A stop that comes before the worker runs is
-kept: the next `run()` or `start()` returns without taking a job, and the one
+cancellation token is cancelled. A stop that comes while no run is in
+progress is kept, unless an earlier stop already ended the last run: the next `run()` or `start()` returns without taking a job, and the one
 after it works as usual.
 
 ## Drivers
@@ -511,7 +511,7 @@ delivered again, and each such redelivery spends an attempt, so a job that
 keeps killing its worker ends up dead-lettered. Keep `leaseSeconds` above
 the longest job runtime unless heartbeat is enabled. With heartbeat, allow
 for the longest gap between renewals. Redis TIME governs lease expiry. A payload that does not
-decode is moved to a `poison` list. `MemoryDriver` keeps jobs in the
+decode, or that names another job than its record, is moved to a `poison` list. `MemoryDriver` keeps jobs in the
 process: tests and single-process tools.
 
 ### PostgreSQL
@@ -759,7 +759,7 @@ The records of earlier versions stay in [docs/quality](docs/quality), and [SECUR
 
 ## Compatibility
 
-The 86 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 4 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
+The 86 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 5 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
 
 ## Development
 

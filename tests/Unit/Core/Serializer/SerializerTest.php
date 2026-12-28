@@ -366,6 +366,72 @@ final class SerializerTest extends TestCase
         }
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function envelopesThatAreNotWhole(): iterable
+    {
+        $id = '0192f3a4-7b1c-7def-8a12-3456789abcde';
+        $envelope = new JobEnvelope(new SampleJob(), new JobIdentifier($id), new \DateTimeImmutable());
+
+        foreach (array_keys(get_object_vars($envelope)) as $field) {
+            if ($field !== 'leaseReceipt') {
+                yield "without {$field}" => [self::without($envelope, $field)];
+            }
+        }
+
+        $payload = serialize($envelope);
+        yield 'an identifier without its value' => [str_replace(serialize($envelope->id), self::without($envelope->id, 'value'), $payload)];
+        yield 'an identifier that is no UUID' => [str_replace($id, str_repeat('x', 36), $payload)];
+        yield 'an identifier in capitals' => [str_replace($id, strtoupper($id), $payload)];
+    }
+
+    #[DataProvider('envelopesThatAreNotWhole')]
+    #[Group('fail-closed')]
+    #[Test]
+    public function theNativePayloadOfAnEnvelopeThatIsNotWholeIsMalformed(string $payload): void
+    {
+        foreach ([null, [SampleJob::class]] as $allowedClasses) {
+            try {
+                (new PhpJobSerializer($allowedClasses))->deserialize($payload);
+                self::fail('an envelope that is not whole was returned');
+            } catch (DecodeFailedException $e) {
+                self::assertSame(4041, $e->getCode());
+            }
+        }
+    }
+
+    #[Test]
+    public function aNativePayloadWrittenBeforeLeaseReceiptsIsStillRead(): void
+    {
+        $envelope = $this->envelope(['tenant' => 'shop']);
+        $restored = (new PhpJobSerializer())->deserialize(self::without($envelope, 'leaseReceipt'));
+
+        self::assertEquals($envelope, $restored);
+        self::assertNull($restored->leaseReceipt);
+    }
+
+    #[Test]
+    public function aNativePayloadKeepsTheLeaseReceiptItCarries(): void
+    {
+        $serializer = new PhpJobSerializer();
+        $envelope = $this->envelope()->withLeaseReceipt('receipt');
+
+        self::assertEquals($envelope, $serializer->deserialize($serializer->serialize($envelope)));
+    }
+
+    /** What serialize() writes for the object, with one property left out. */
+    private static function without(object $object, string $property): string
+    {
+        $fields = get_object_vars($object);
+        unset($fields[$property]);
+        $body = '';
+
+        foreach ($fields as $name => $value) {
+            $body .= serialize($name) . serialize($value);
+        }
+
+        return \sprintf('O:%d:"%s":%d:{%s}', \strlen($object::class), $object::class, \count($fields), $body);
+    }
+
     /** @param array<string, mixed> $stamps */
     private function envelope(array $stamps = []): JobEnvelope
     {

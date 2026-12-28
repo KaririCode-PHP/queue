@@ -302,7 +302,8 @@ nothing.
 - Quarantine, release and renewal verify the receipt and deadline in Lua.
 - `acknowledge()`, `fail()`, `remove()`, `move()` and `retryFailed()` are
   Lua scripts; a script Redis rejects throws 4015.
-- A payload that does not decode moves to `poison`, and `pop()` throws 4011
+- A payload that does not decode, or that names another job than its
+  record, moves to `poison`, and `pop()` throws 4011
   with the decoding failure chained; if the quarantine fails, the payload
   stays reserved until its lease expires. Listings leave such records out.
 - Lost connections throw 4010 (push, and the dead-letter write of
@@ -366,7 +367,9 @@ lease (default lease 300 seconds). A blocked thread cannot renew.
   depth of 64 levels that `json_decode()` counts, requires context headers
   that map strings to strings and stamp names that are strings.
 - `PhpJobSerializer(?allowedClasses)` uses `serialize()`; the payload MUST
-  decode to a `JobEnvelope`.
+  decode to a `JobEnvelope` with every field set and a UUID in lowercase as
+  identifier. Only `leaseReceipt` may be missing: payloads written before it
+  existed are read.
 - Both pass `allowed_classes` explicitly: the envelope's own classes plus
   the list, or any class when the list is `null`. `UnserializeGuard` turns
   an `unserialize()` warning into `MalformedPayloadException` 4041 with the

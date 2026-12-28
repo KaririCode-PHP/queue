@@ -77,6 +77,9 @@ final class QueueWorkCommand implements Command
 
     private ?QueueWorker $worker = null;
 
+    /** A signal came, perhaps before the worker existed */
+    private bool $stopped = false;
+
     /**
      * @param \Closure(): QueueWorker $workers builds the worker when the command runs, so listing the commands
      *                                          does not connect to the queue's backend
@@ -107,12 +110,14 @@ final class QueueWorkCommand implements Command
             return ExitCode::Failure;
         }
 
+        $this->stopped = false;
         $this->stopOnSignals();
         $output->writeln('<info>  working</info>  ' . AnsiFormatter::escape($this->queue));
 
         try {
             $worker       = ($this->workers)();
             $this->worker = $worker;
+            $this->passOnEarlySignal();
             $worker->run(maxJobs: (int) $maxJobs);
         } catch (ExceptionInterface $e) {
             // The container says which service failed, and its cause which setting.
@@ -139,8 +144,17 @@ final class QueueWorkCommand implements Command
         pcntl_signal(\SIGTERM, fn(): null => $this->stop());
     }
 
+    /** A signal that came before the worker existed: its run then takes no job. */
+    private function passOnEarlySignal(): void
+    {
+        if ($this->stopped) {
+            $this->worker?->stop();
+        }
+    }
+
     private function stop(): null
     {
+        $this->stopped = true;
         $this->worker?->stop();
 
         return null;

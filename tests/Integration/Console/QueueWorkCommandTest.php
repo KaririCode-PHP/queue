@@ -85,6 +85,33 @@ final class QueueWorkCommandTest extends TestCase
 
     #[Test]
     #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('pcntl')]
+    #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('posix')]
+    public function aSignalThatComesWhileTheWorkerIsBuiltStopsIt(): void
+    {
+        $queue = new JobQueue(new MemoryDriver());
+        $queue->registerHandler(SampleJob::class, new ScriptedHandler());
+        $queue->dispatch(new SampleJob('a'));
+        $signalled = false;
+        $command = new QueueWorkCommand(static function () use ($queue, &$signalled): QueueWorker {
+            if (!$signalled) {
+                $signalled = posix_kill((int) getmypid(), \SIGTERM);
+            }
+
+            return new QueueWorker($queue);
+        }, 'default');
+        $console = ConsoleServiceProvider::buildApplication()->add($command);
+        $output  = new BufferedOutput();
+
+        self::assertSame(ExitCode::Success, $console->run('queue:work', new ArrayInput([], ['max-jobs' => '1']), $output)->exitCode);
+        self::assertStringContainsString('0 processed, 0 failed', $output->fetch());
+
+        // The next run of the same command was not asked to stop
+        $console->run('queue:work', new ArrayInput([], ['max-jobs' => '1']), $output);
+        self::assertStringContainsString('1 processed, 0 failed', $output->fetch());
+    }
+
+    #[Test]
+    #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('pcntl')]
     public function registersBothShutdownSignalsWhenStartingWork(): void
     {
         pcntl_async_signals(false);

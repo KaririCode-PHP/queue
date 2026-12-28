@@ -127,6 +127,11 @@ final class DecodeFailedException extends RuntimeException implements MalformedP
         return new self('The job data does not hold an allowed job of the class the payload names.');
     }
 
+    public static function ofAnotherRecord(): self
+    {
+        return new self('The payload names another job or batch than the record that holds it.');
+    }
+
     public static function envelopeNotAllowed(): self
     {
         return new self('The payload does not deserialize to an allowed JobEnvelope.');

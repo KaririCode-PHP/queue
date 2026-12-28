@@ -38,7 +38,7 @@ Redis instance can put a payload in front of a worker.
 | Threat | Defence |
 |---|---|
 | PHP object injection from a forged payload (CWE-502) | `unserialize()` runs through `UnserializeGuard` with `allowed_classes` always passed: the envelope's classes plus the job classes you list, or any class when you list none, which is the default and is safe only while nobody else can write to the backend; `SignedJobSerializer` verifies an HMAC-SHA256 with `hash_equals()` before any byte is decoded (4042), and refuses keys under 32 bytes (4043) (ADR-010) |
-| A payload that does not decode, retried for ever | it is moved to the queue's `poison` list and the queue keeps flowing (ADR-009); an object that PHP cannot restore counts as one |
+| A payload that does not decode, retried for ever | it is moved to the queue's `poison` list and the queue keeps flowing (ADR-009); an object that PHP cannot restore, an envelope with a field missing and a payload that names another job count as one |
 | Deeply nested JSON exhausting the decoder | decoding stops at a nesting depth of 64 (4041) |
 | A job that kills its worker every time (crash loop) | each redelivery after an expired lease spends an attempt; a job that exhausts its budget that way is dead-lettered without running again |
 | A failure that hides the original error, or a retry that repeats a bug | the dead-letter reason is the root cause; misuse and configuration failures are not retried (ADR-008, ADR-012) |
@@ -64,7 +64,7 @@ Out of scope, by design:
 
 ## ASVS 5.0 requirement map
 
-The target is level 1; level 2 and 3 rows are listed where the package
+The package declares level 1; level 2 and 3 rows are listed where the package
 already helps. ASVS verifies applications, so each row names what the
 package does and what stays with the application; the threat model above
 gives the reasoning. Requirement texts:
@@ -72,7 +72,7 @@ gives the reasoning. Requirement texts:
 
 | Requirement | Level | What the package does | Left to the application | Evidence |
 |---|---|---|---|---|
-| V2.2.1 input validation | 1 | every field of a stored payload is type-checked before the envelope is built, and the error names the field; JSON decoding stops at a nesting depth of 64 (4041); a queue configuration with illegal worker settings cannot be built | — | `anInvalidFieldIsNamedInTheMessage`, `nestingStopsAtTheJsonDepthLimit`, `malformedJsonPayloadsRaiseMalformedPayloadException`, `anObjectThatDoesNotFitItsClassIsAMalformedPayload`, `aQueueConfigurationExistsOnlyWithLegalWorkerSettings` |
+| V2.2.1 input validation | 1 | `JsonJobSerializer`, the default, type-checks every field of a stored payload before it builds the envelope, and the error names the field; `PhpJobSerializer` refuses an envelope with a field missing or of another type, or with an identifier that is no UUID (4041); a payload that names another job than its record is refused by the Redis and the PostgreSQL driver; JSON decoding stops at a nesting depth of 64 (4041); a queue configuration with illegal worker settings cannot be built | — | `anInvalidFieldIsNamedInTheMessage`, `nestingStopsAtTheJsonDepthLimit`, `malformedJsonPayloadsRaiseMalformedPayloadException`, `anObjectThatDoesNotFitItsClassIsAMalformedPayload`, `aQueueConfigurationExistsOnlyWithLegalWorkerSettings` |
 | V11.4.1 approved hashes | 1 | payload signatures are HMAC-SHA256; keys under 32 bytes are refused (4043) | — | `shortSigningKeysAreRefused`, `aSignatureWithNothingAfterItIsRefused` |
 | V1.5.2 safe deserialization | 2 | `SignedJobSerializer` checks the HMAC before the inner serializer sees a byte, so an unsigned, altered or foreign payload never reaches `unserialize()`; `PhpJobSerializer` and `JsonJobSerializer` restore only the envelope's classes and the job classes listed in `allowedClasses` | pass `allowedClasses`, sign, or both, whenever another process can write to the backend: by default (`null`) any class is admitted | `tamperedSignedPayloadIsRejectedBeforeDecoding`, `unsignedPayloadIsRejected`, `payloadSignedWithAnotherKeyIsRejected`, `allowListBlocksUndeclaredClasses`, `thePhpAllowListBlocksUndeclaredClasses`, `thePhpAllowListAdmitsEveryListedClass` |
 | V13.3.1 secrets management | 2 | the signing key is a constructor argument marked `#[\SensitiveParameter]`, kept out of stack traces | read it from the environment or a secret store, and share it with every producer and worker | `aRefusedKeyStaysOutOfTheStackTrace` |

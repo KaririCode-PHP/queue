@@ -81,9 +81,11 @@ final class JobQueueRedeliveryTest extends TestCase
         $queue = $this->queue($handler);
         $job = $queue->dispatch(new SampleJob());
 
-        self::assertSame('ack_uncertain', $queue->processNext()?->ackStatus, 'the first delivery lost its lease');
+        $first = $queue->processNext();
+        self::assertSame('ack_uncertain', $first?->ackStatus, 'the first delivery lost its lease');
         $this->expireLease();
-        self::assertTrue($queue->processNext()?->success);
+        $second = $queue->processNext();
+        self::assertTrue($second?->success);
 
         self::assertSame(1, $handler->calls);
         self::assertNull($this->driver->find('default', $job->id->value));
@@ -141,9 +143,8 @@ final class JobQueueRedeliveryTest extends TestCase
     #[Test]
     public function aLogicalDuplicateOfARunningJobIsStillAcknowledged(): void
     {
-        $queue = null;
-        $handler = new ScriptedHandler(onHandle: static function () use (&$queue): void {
-            $queue?->processNext();
+        $handler = new ScriptedHandler(onHandle: function (): void {
+            $this->queue?->processNext();
         });
         $queue = $this->queue($handler);
         $first = $queue->dispatch(new SampleJob());

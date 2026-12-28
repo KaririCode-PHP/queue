@@ -13,6 +13,11 @@ follows [Semantic Versioning](https://semver.org/).
   the store: if the first run then failed, there was nothing to retry or
   dead-letter. The redelivery now goes back to the queue, counted as
   `queue.job.redelivery_deferred`.
+- **A stored job that PHP cannot restore no longer comes back for ever.** An object
+  of a class outside `allowedClasses` in `PhpJobSerializer`, or a value that does
+  not fit a typed property of the job, raised a `TypeError` that the drivers did
+  not expect. It is now a `MalformedPayloadException` (4041), and the payload goes
+  to the poison list on Redis, or is marked poison on PostgreSQL.
 - **A `stop()` before `run()` or `start()` is no longer forgotten.** The next run
   ends without taking a job, and the one after it works as usual. A
   `CancellationBridge` bound to a token that is already cancelled now stops the

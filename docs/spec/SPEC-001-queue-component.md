@@ -370,7 +370,8 @@ lease (default lease 300 seconds). A blocked thread cannot renew.
 - Both pass `allowed_classes` explicitly: the envelope's own classes plus
   the list, or any class when the list is `null`. `UnserializeGuard` turns
   an `unserialize()` warning into `MalformedPayloadException` 4041 with the
-  warning chained as an `\ErrorException`, and refuses a `false` result
+  warning chained as an `\ErrorException`, does the same with an exception or
+  error raised while PHP restores the object, and refuses a `false` result
   unless the payload was `serialize(false)`.
 - `SignedJobSerializer($inner, $key)` prefixes 64 hexadecimal characters of
   HMAC-SHA256 and a dot, and verifies them with `hash_equals()` before the

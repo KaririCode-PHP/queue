@@ -1,11 +1,11 @@
 # SPEC-001 — Queue Component
 
-**Version:** 6.3.0
-**Date:** 2026-12-18
+**Version:** 6.4.0
+**Date:** 2026-12-29
 **Status:** Normative
 **Implements:** ARFA 1.3 P1 (Immutable State), P2 (Reactive Flow), P3
 (Adaptive Context), P4 (Protocol Agnosticism), P5 (Observability); ADR-001
-to ADR-022
+to ADR-023
 
 This specification replaces the 2026-09-30 draft. The key words MUST, MUST
 NOT, SHOULD and MAY are used as in RFC 2119.
@@ -62,6 +62,7 @@ durations use `hrtime()`. Each Redis reservation uses 16 bytes from `Random\Rand
 | `Core\Worker` | `JobFibers` | The fibers a `FiberQueueWorker` owns; `cooperate()` (§9.3) |
 | `Core\Worker` | `WorkerPool`, `GracefulShutdown` | §9.5 |
 | `Core\Worker` | `MemoryGuard` | The memory check the blocking workers share |
+| `Core\Worker` | `StopRequest` | Internal state of a stop request, shared by the three workers (§9.1) |
 | `Enum` | `DriverCapability` | `Priority`, `DelayedDispatch`, `AtomicBatch`, `BlockingPop`, `DeadLetterQueue`, `Acknowledgment` |
 | `Enum` | `JobPriority` | `Low` (10), `Normal` (50), `High` (80), `Critical` (100) |
 | `Enum` | `JobStatus` | `Pending`, `Processing`, `Completed`, `Failed`, `Retrying`, `DeadLetter` |
@@ -172,6 +173,15 @@ follows:
 5. A handler or middleware failure returns `JobResult::failure()` (§5.2).
    An ACK exception after a successful handler returns `JobResult::uncertain()`
    and MUST NOT emit the normal completion event.
+6. When a lease expires, a job can be delivered again while its first run is
+   still in progress in the same `JobQueue`. If a middleware skips that
+   redelivery without calling the handler, it MUST NOT be acknowledged: it is
+   pushed back with the attempts it arrived with, after the backoff's delay
+   and at least one second, and counted as `queue.job.redelivery_deferred`.
+   `processEnvelope()` returns `JobResult::failure()` with
+   `OperationFailedException` (reason `STALE_LEASE`) and `ackStatus`
+   `not_attempted`; no lifecycle callback is called. When the push fails the
+   reservation stays, and the job returns after its lease expires.
 
 Workers clear the context storage after each job (§10).
 
@@ -196,6 +206,7 @@ No backend fault escapes `processNext()`:
 | `pop()` throws | `tryPop()` returns `null`: the worker backs off | `queue.driver.pop_error` |
 | `acknowledge()` throws | handlerSucceeded=true, success=false, ack_uncertain | `queue.driver.ack_error` |
 | the retry push throws | the job goes to the dead-letter queue | `queue.driver.push_error` |
+| the push of a skipped redelivery throws | its lease stays and brings the job back | `queue.driver.push_error` |
 | the dead-letter write throws | counted | `queue.driver.dead_letter_error` |
 | a lifecycle listener throws | ignored | `queue.events.listener_error` |
 
@@ -228,7 +239,8 @@ changed envelope, or catch and rethrow.
   id. A key that succeeded less than `ttlSeconds` ago, or is running, is
   skipped: the job is acknowledged without running and counted as
   `queue.job.deduplicated`. Only successes are remembered, in the memory of
-  one process.
+  one process. A redelivery of the running job itself is skipped but not
+  acknowledged (§5.1). An instance MUST serve one `JobQueue` only.
 - **`LoggingMiddleware(callable $logger)`.** Calls the logger with
   `Processing job`, then `Job completed` or `Job failed`, with the job id,
   class, attempt, queue and the duration in milliseconds (two decimals), and
@@ -290,7 +302,8 @@ nothing.
 - Quarantine, release and renewal verify the receipt and deadline in Lua.
 - `acknowledge()`, `fail()`, `remove()`, `move()` and `retryFailed()` are
   Lua scripts; a script Redis rejects throws 4015.
-- A payload that does not decode moves to `poison`, and `pop()` throws 4011
+- A payload that does not decode, or that names another job than its
+  record, moves to `poison`, and `pop()` throws 4011
   with the decoding failure chained; if the quarantine fails, the payload
   stays reserved until its lease expires. Listings leave such records out.
 - Lost connections throw 4010 (push, and the dead-letter write of
@@ -302,7 +315,8 @@ nothing.
   A stale ACK, fail, release, renewal or retry MUST NOT change state.
   If heartbeat is enabled, the first cooperative resume at or after each
   third of the lease extends it. Keep blocking sections shorter than the lease.
-  Drain all old consumers and producers before switching writers.
+  A worker older than 6.2.0 writes and checks no receipt: stop the producers and
+  let such workers finish before the first newer one starts.
 
 ### 7.4 Inspection and batch progress (ADR-014)
 
@@ -354,11 +368,14 @@ lease (default lease 300 seconds). A blocked thread cannot renew.
   depth of 64 levels that `json_decode()` counts, requires context headers
   that map strings to strings and stamp names that are strings.
 - `PhpJobSerializer(?allowedClasses)` uses `serialize()`; the payload MUST
-  decode to a `JobEnvelope`.
+  decode to a `JobEnvelope` with every field set and a UUID in lowercase as
+  identifier. Only `leaseReceipt` may be missing: payloads written before it
+  existed are read.
 - Both pass `allowed_classes` explicitly: the envelope's own classes plus
   the list, or any class when the list is `null`. `UnserializeGuard` turns
   an `unserialize()` warning into `MalformedPayloadException` 4041 with the
-  warning chained as an `\ErrorException`, and refuses a `false` result
+  warning chained as an `\ErrorException`, does the same with an exception or
+  error raised while PHP restores the object, and refuses a `false` result
   unless the payload was `serialize(false)`.
 - `SignedJobSerializer($inner, $key)` prefixes 64 hexadecimal characters of
   HMAC-SHA256 and a dot, and verifies them with `hash_equals()` before the
@@ -390,6 +407,11 @@ the queue is empty they wait `workerMinSleepMs`, multiplied by
 `workerBackoffMultiplier` after each empty poll, up to `workerMaxSleepMs`.
 `maxJobs` counts the jobs of one `run()` or `start()`; 0 means no limit.
 `processedCount` and `failedCount` keep the totals.
+
+`stop()` MAY be called at any time and ends one run: the run in progress,
+or the next one when none is. In the second case the run takes no job, and
+reports its start and its stop as usual. Until another run begins, a `stop()` repeated after one that
+ended a run changes nothing; the next `run()` or `start()` is an ordinary one.
 
 ### 9.2 QueueWorker
 
@@ -453,7 +475,7 @@ keeps one context per fiber.
 | Class | Needs | Behaviour |
 |---|---|---|
 | `EventLoopWorker` | kariricode/eventloop | §9.4 |
-| `CancellationBridge::bind($worker, $token)` | kariricode/eventloop | stops the worker at once if the token is cancelled, else on cancellation |
+| `CancellationBridge::bind($worker, $token)` | kariricode/eventloop | stops the worker at once if the token is cancelled, else on cancellation; a worker that is not running yet ends its next run without taking a job (§9.1) |
 | `PromiseDispatcher($queue, $loop)` | kariricode/async | `dispatch()` and `dispatchBatch()` on the loop's next tick; the promise resolves with what was dispatched, or rejects with the failure; it reports the enqueueing, never the job's outcome |
 | `RateLimitedDriver` | a `Resilience\RateLimiter` (kariricode/rate-limiter) | §7.5 |
 | `EventDispatchBridge($dispatcher)` | psr/event-dispatcher | §12.3 |
@@ -493,7 +515,7 @@ Through async-primitives' `MetricsCollector`, latencies in milliseconds:
 | `queue.dispatched`, `queue.batch_dispatched` | counter | `JobQueue` |
 | `queue.batch_size` | gauge | `JobQueue` |
 | `queue.dispatch.duration`, `queue.job.duration` | latency | `JobQueue` |
-| `queue.job.completed`, `queue.job.failed`, `queue.job.retried`, `queue.job.dead_letter`, `queue.job.permanent_failure` | counter | `JobQueue` |
+| `queue.job.completed`, `queue.job.failed`, `queue.job.retried`, `queue.job.dead_letter`, `queue.job.permanent_failure`, `queue.job.redelivery_deferred` | counter | `JobQueue` |
 | `queue.driver.pop_error`, `queue.driver.ack_error`, `queue.driver.push_error`, `queue.driver.dead_letter_error`, `queue.events.listener_error` | counter | `JobQueue` |
 | `queue.job.handler_succeeded`, `queue.job.ack_confirmed`, `queue.job.ack_uncertain` | counter | `JobQueue` |
 | `queue.job.timeout_overrun` | counter | `TimeoutMiddleware` |
@@ -539,7 +561,7 @@ default, plus the middleware of §6), `createWorker()` and `createPool()`.
 
 Every failure is a final class on the kariricode/exception base of its
 family, built only by its named constructors, one per rule; the private
-constructor fixes the code (Specification 4.8.1 §8.4). The family says who
+constructor fixes the code (Specification 4.11.0 §8.4). The family says who
 must act. Messages are fixed text prefixed `[QU_<code>]`: queue names,
 operations, settings, options, fields and job classes are quoted; job and
 batch identifiers, rejected values and what Redis reported are typed data

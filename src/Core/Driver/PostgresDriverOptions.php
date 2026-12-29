@@ -13,9 +13,17 @@ use KaririCode\Queue\Exception\InvalidConfigurationException;
  * handler must yield frequently enough to renew before its lease expires.
  * Thread-safety: immutable.
  * Side effects: none.
+ *
  * Example:
  *
- *     $options = new PostgresDriverOptions(leaseSeconds: 60, heartbeat: true);
+ * ```php
+ * use KaririCode\Queue\Core\Driver\PostgresDriverOptions;
+ *
+ * // The lease must outlast the slowest job, unless the job sends heartbeats
+ * $options = new PostgresDriverOptions(leaseSeconds: 60, heartbeat: true);
+ *
+ * assert($options->leaseSeconds === 60 && $options->recheckMs === 250);
+ * ```
  *
  * References: ADR-023, ADR-011.
  *

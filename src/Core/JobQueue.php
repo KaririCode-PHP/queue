@@ -19,6 +19,7 @@ use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Exception\DriverFailureException;
 use KaririCode\Queue\Exception\HandlerNotFoundException;
 use KaririCode\Queue\Exception\InvalidConfigurationException;
+use KaririCode\Queue\Exception\OperationFailedException;
 use KaririCode\Queue\Exception\PermanentFailureException;
 use KaririCode\Queue\Exception\PushFailedException;
 use KaririCode\Queue\Exception\UnprocessableJobException;
@@ -27,7 +28,7 @@ use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 
 /**
- * Central orchestrator for job dispatching and processing.
+ * Hands slow work to a worker and sees each job through: run, retried with a delay, or kept as a dead letter.
  *
  * Coordinates the full lifecycle: dispatch → push → pop → middleware
  * pipeline → handler → acknowledge, retry or dead-letter.
@@ -59,18 +60,21 @@ use KaririCode\Queue\ValueObject\QueueTelemetry;
  *
  * Thread-safety: handlers and middleware are only read while jobs run, so
  * the fibers of a FiberQueueWorker share one JobQueue safely; changing them
- * during processing is not supported.
+ * during processing is not supported. The ids of the jobs in progress are
+ * kept to recognise a redelivery of one of them.
  *
  * Side effects: dispatch() writes jobs through the driver; processNext()
  * reserves one, runs its handler through the middleware, then acknowledges
- * it, requeues it with backoff or dead-letters it. Metrics and lifecycle
+ * it, requeues it with backoff or dead-letters it; a redelivery skipped while
+ * the job still runs in this process is requeued too. Metrics and lifecycle
  * callbacks are emitted fail-open. processEnvelope() makes the job's dispatch
  * context current through the ContextPropagator, and clearContext() clears
  * the ContextStorage.
  *
  * References: ADR-021 (queue:work and the recipe); ADR-003 (Optional Ecosystem Bridges via suggest); ADR-011
  * (Complexity Budgets and Parameter Objects); ADR-012 (Exceptions, the QU
- * Code Block 4000–4099 and the Service Provider); ADR-013 (The Driver Owns
+ * Code Block 4000–4099 and the Service Provider); ADR-009 (At-Least-Once
+ * Delivery in RedisDriver); ADR-013 (The Driver Owns
  * the Clock), ADR-014 (Inspection and Batch Progress in the Driver), ADR-015
  * (Monotonic Identifiers), ADR-016 (Context Propagation Through the
  * Envelope), ADR-018 (Retry by Category, after the Failure's Own Delay),
@@ -78,14 +82,30 @@ use KaririCode\Queue\ValueObject\QueueTelemetry;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\JobQueue;
- *     use KaririCode\Queue\Core\Driver\MemoryDriver;
- *     use KaririCode\Queue\ValueObject\DispatchOptions;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Contract\JobHandler;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
  *
- *     $queue = new JobQueue(new MemoryDriver());
- *     $queue->registerHandler(SendInvoice::class, new SendInvoiceHandler());
- *     $queue->dispatch(new SendInvoice(42), new DispatchOptions(queue: 'billing', maxRetries: 5));
- *     $result = $queue->processNext('billing'); // one job through the middleware and its handler
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->registerHandler(SendInvoice::class, new class implements JobHandler {
+ *     public function handle(Job $job, JobEnvelope $envelope): void {}
+ * });
+ * $queue->dispatch(new SendInvoice(42), new DispatchOptions(queue: 'billing', maxRetries: 5));
+ *
+ * $result = $queue->processNext('billing');   // one job through middleware and handler
+ *
+ * assert($result !== null && $result->success);
+ * assert($queue->status('billing')->total === 0);
+ * ```
  *
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/DeadLetterChannel.html
  *
@@ -112,6 +132,9 @@ final class JobQueue
     private readonly ?ContextPropagator $propagator;
 
     private readonly ?ContextStorage $context;
+
+    /** @var array<string, int> runs in progress in this process, by job id */
+    private array $running = [];
 
     /** Dispatch order survives a millisecond: Redis breaks score ties by ID (ADR-015). */
     private readonly JobIdentifierSequence $identifiers;
@@ -287,8 +310,28 @@ final class JobQueue
 
     /**
      * Execute an envelope through the middleware + handler chain.
+     *
+     * When its lease expires, a job can be delivered again while its first run
+     * is still in progress here. If a middleware skips that redelivery, it goes
+     * back to the queue: acknowledging it would remove the only record of a job
+     * whose outcome is not known yet.
      */
     public function processEnvelope(string $queueName, JobEnvelope $envelope): JobResult
+    {
+        $id = $envelope->id->value;
+        $redelivered = isset($this->running[$id]);
+        $this->running[$id] = ($this->running[$id] ?? 0) + 1;
+
+        try {
+            return $this->run(queueName: $queueName, envelope: $envelope, redelivered: $redelivered);
+        } finally {
+            if (--$this->running[$id] === 0) {
+                unset($this->running[$id]);
+            }
+        }
+    }
+
+    private function run(string $queueName, JobEnvelope $envelope, bool $redelivered): JobResult
     {
         $processing = $envelope
             ->withStatus(JobStatus::Processing)
@@ -302,12 +345,16 @@ final class JobQueue
             } catch (InvalidConfigurationException $invalid) {
                 throw PermanentFailureException::ofJob($envelope->id->value, $invalid);
             }
-            $this->executeMiddlewareChain($processing);
+            $handled = $this->executeMiddlewareChain($processing);
         } catch (\Throwable $throwable) {
             return $this->handleFailure(queueName: $queueName, envelope: $processing, throwable: $throwable, durationMs: self::elapsedMs($start));
         }
 
         $durationMs = self::elapsedMs($start);
+
+        if ($redelivered && !$handled) {
+            return $this->deferRedelivery(queueName: $queueName, envelope: $envelope, durationMs: $durationMs);
+        }
 
         // Do not spend the remaining lease on a potentially slow collector.
         $ackError = null;
@@ -329,6 +376,25 @@ final class JobQueue
         $this->emit(static fn(WorkerEventHandler $events) => $events->onJobProcessed($processing, $durationMs));
 
         return JobResult::success($durationMs);
+    }
+
+    /**
+     * Push a skipped redelivery back, with the attempts it arrived with. When
+     * the push fails its lease stays, and the driver delivers it once more.
+     */
+    private function deferRedelivery(string $queueName, JobEnvelope $envelope, float $durationMs): JobResult
+    {
+        $delaySeconds = max(1, $this->backoffSeconds(max(1, $envelope->attempts)));
+
+        try {
+            $this->driver->push($queueName, $envelope->withDelay($delaySeconds));
+            $this->metrics?->increment('queue.job.redelivery_deferred');
+        } catch (\Throwable) {
+            $this->metrics?->increment('queue.driver.push_error');
+        }
+
+        // The reservation that expired is the one of the run still in progress
+        return JobResult::failure($durationMs, OperationFailedException::staleLease($queueName));
     }
 
     // ── Query ────────────────────────────────────────────────────────────
@@ -360,11 +426,14 @@ final class JobQueue
 
     // ── Pipeline ─────────────────────────────────────────────────────────
 
-    private function executeMiddlewareChain(JobEnvelope $envelope): void
+    /** @return bool false when a middleware ended the job without running its handler */
+    private function executeMiddlewareChain(JobEnvelope $envelope): bool
     {
         $handler = $this->resolveHandler($envelope->job);
+        $handled = false;
 
-        $chain = static function (JobEnvelope $env) use ($handler): void {
+        $chain = static function (JobEnvelope $env) use ($handler, &$handled): void {
+            $handled = true;
             $handler->handle($env->job, $env);
         };
 
@@ -376,6 +445,8 @@ final class JobQueue
         }
 
         $chain($envelope);
+
+        return $handled;
     }
 
     private function resolveHandler(Job $job): JobHandler
@@ -415,7 +486,7 @@ final class JobQueue
     private function scheduleRetry(string $queueName, JobEnvelope $failed, \Throwable $throwable): void
     {
         $delaySeconds = max(
-            (int) ceil($this->backoff->calculateDelay($failed->attempts) / 1000),
+            $this->backoffSeconds($failed->attempts),
             Failure::of($throwable)->retryAfterSeconds ?? 0,
         );
 
@@ -433,6 +504,11 @@ final class JobQueue
 
         $this->metrics?->increment('queue.job.retried');
         $this->emit(static fn(WorkerEventHandler $events) => $events->onJobRetried($retrying, $delaySeconds));
+    }
+
+    private function backoffSeconds(int $attempts): int
+    {
+        return (int) ceil($this->backoff->calculateDelay($attempts) / 1000);
     }
 
     private function moveToDeadLetter(string $queueName, JobEnvelope $envelope): void

@@ -29,7 +29,21 @@ namespace KaririCode\Queue\Exception;
  *
  * Example:
  *
- *     try { $queue->dispatch($job); } catch (DriverFailureException $e) { $logger->error($e->getMessage(), ['exception' => $e]); }
+ * ```php
+ * use KaririCode\Queue\Exception\DriverFailureException;
+ * use KaririCode\Queue\Exception\PushFailedException;
+ * use KaririCode\Queue\Exception\QuCode;
+ *
+ * // Every backend failure of a driver implements it, so one catch can retry later
+ * try {
+ *     throw PushFailedException::onQueue('billing', new RuntimeException('refused'));
+ * } catch (DriverFailureException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->errorCode === QuCode::PushFailed);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4; ADR-009; ADR-012, ADR-019.
  *

@@ -45,6 +45,26 @@ its next timer when the job ended, so two poll chains ran.
   job waits leave one chain.
 - Event listeners are called fail-open (`queue.events.listener_error`).
 
+## Amendment — 2026-12-28: a stop between two runs (6.4.0)
+
+The three workers forgot a `stop()` that came while no run was in progress. A
+SIGTERM before `run()`, or a token cancelled before `CancellationBridge::bind()`,
+was lost, and the worker then ran without end.
+
+- One `stop()` ends one run: the run in progress or, when there is none, the next
+  one, which takes no job.
+- Repeating a `stop()` that ended a run changes nothing, so a stopped worker can
+  run again.
+- A `stop()` after a run that ended by itself, at `maxJobs` or the memory limit,
+  ends the next run; 6.3.0 ignored it. The worker cannot tell a late stop of the
+  last run from an early stop of the next one, and a run without a job costs less
+  than a shutdown that is lost.
+- `queue:work` passes a signal that comes while the container builds the worker
+  on to that worker (ADR-021).
+
+This changes what `stop()` does within 6.x: an exception to Specification 4.11.0
+§32.3, which the README names under *Compatibility*.
+
 ## Consequences
 
 - A transient outage makes an idle worker, not a dead one, and the worker

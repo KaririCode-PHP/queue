@@ -28,6 +28,7 @@ use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -208,6 +209,7 @@ final class JobQueueTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function permanentFailureSkipsRetriesAndKeepsTheRootCause(): void
     {
         $handler = $this->handler(failures: PHP_INT_MAX);
@@ -223,6 +225,7 @@ final class JobQueueTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function missingHandlerGoesStraightToDeadLetter(): void
     {
         $this->manager->dispatch(new SampleJob(), new DispatchOptions(maxRetries: 5));

@@ -38,10 +38,26 @@ use KaririCode\Queue\Exception\MalformedPayloadException;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobIdentifier;
+ * use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
  *
- *     // Only the listed job classes are rebuilt from a payload
- *     $serializer = new JsonJobSerializer([SendInvoice::class, SendWelcomeEmail::class]);
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $now = new DateTimeImmutable('2026-03-01 12:00:00');
+ * $envelope = new JobEnvelope(new SendInvoice(42), JobIdentifier::at($now), $now);
+ * // Only the listed job classes are rebuilt from a payload
+ * $serializer = new JsonJobSerializer([SendInvoice::class]);
+ * $payload = $serializer->serialize($envelope);
+ *
+ * assert(json_decode($payload, true)['job_class'] === SendInvoice::class);
+ * assert($serializer->deserialize($payload)->job->invoiceId === 42);
+ * ```
  *
  * References: ADR-010 (Payload Integrity for Serialized Jobs); ADR-016
  * (Context Propagation Through the Envelope).

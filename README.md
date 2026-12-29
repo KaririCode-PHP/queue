@@ -6,27 +6,37 @@
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![ARFA](https://img.shields.io/badge/ARFA-1.3%20level%201-blue)](#conformance)
 [![ASVS](https://img.shields.io/badge/ASVS-5.0%20level%201-blue)](SECURITY.md)
-[![Spec](https://img.shields.io/badge/Spec-4.8.1-blue)](https://github.com/KaririCode-PHP/specification/releases/tag/v4.8.1)
+[![Spec](https://img.shields.io/badge/Spec-4.11.0-blue)](https://github.com/KaririCode-PHP/specification/releases/tag/v4.11.0)
 
 Job queue with memory, Redis and PostgreSQL drivers, a middleware pipeline, fiber workers, batches and dead letters.
 
-Job queue for PHP 8.4: drivers for memory, Redis and PostgreSQL, a middleware
-pipeline, three kinds of worker (one job at a time, fibers, event loop),
-batches and dead letters. On Redis and PostgreSQL, delivery is at least once: a job leaves
-the store only when it is acknowledged, dead-lettered or pushed again.
+A web request should not wait for a mail server, a PDF or a partner's API. This
+library puts that work on a queue and runs it in a worker process, with delays,
+priorities and retries, and keeps the jobs that failed for good so that you can
+read why and run them again. Use it to send e-mail after a sign-up, import a
+large feed in batches, retry calls to an API that is sometimes down, or post
+the ledger entry of a payment from a transactional outbox.
+
+It works in any PHP 8.4 project, without a framework. Jobs shared between
+processes need Redis or PostgreSQL; tests and single-process tools keep them in
+memory, with no service.
 
 ## Contents
 
+- [Overview](#overview)
+- [Features](#features)
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Usage](#usage)
 - [Dispatching](#dispatching)
 - [Failures, retries and dead letters](#failures-retries-and-dead-letters)
+- [Transactional Outbox and Inbox](#transactional-outbox-and-inbox)
 - [Middleware](#middleware)
 - [Workers](#workers)
 - [Drivers](#drivers)
 - [Payload security](#payload-security)
 - [Observability](#observability)
+- [From the console](#from-the-console)
 - [Service provider](#service-provider)
 - [Limits](#limits)
 - [Errors](#errors)
@@ -40,6 +50,111 @@ the store only when it is acknowledged, dead-lettered or pushed again.
 - [Changelog](#changelog)
 - [License](#license)
 
+## Overview
+
+A job is a plain object that carries data. A handler, registered for its class,
+does the work. You dispatch the job; a worker takes it from the store, runs the
+handler through the middleware and then settles it: acknowledged, pushed again
+with a delay, or dead-lettered. The store is a driver, so the same jobs and
+handlers run in memory, on Redis and on PostgreSQL.
+
+| You want to | Use | See |
+|---|---|---|
+| answer a request before slow work ends | `dispatch()` and a worker on Redis or PostgreSQL | [Usage](#usage) |
+| send a reminder later, or urgent mail first | a delay or a priority for each dispatch | [Dispatching](#dispatching) |
+| import thousands of rows and show the progress | a batch | [Dispatching](#dispatching) |
+| survive an API that is sometimes down | retries with backoff, then dead letters you can replay | [Failures, retries and dead letters](#failures-retries-and-dead-letters) |
+| publish an event only if the database commit happened | the outbox relay and a consumer with an inbox | [Transactional Outbox and Inbox](#transactional-outbox-and-inbox) |
+| interleave jobs in one process | the fiber worker | [Workers](#workers) |
+| consume jobs inside a server that already has an event loop | the event-loop worker | [Workers](#workers) |
+| stay under a partner's rate limit | the rate-limited driver | [Drivers](#drivers) |
+
+**Boundaries.** On Redis and PostgreSQL a job is delivered at least once, so it
+can run again: the application makes its handlers idempotent. It also runs the
+store, starts the worker processes under a process manager and decides what to do
+with dead letters. The queue has no scheduler for recurring jobs. For listeners
+that run in the same request, use
+[`kariricode/event-dispatcher`](https://github.com/KaririCode-PHP/event-dispatcher);
+the outbox table and its relay belong to
+[`kariricode/orm`](https://github.com/KaririCode-PHP/orm).
+
+## Features
+
+**Store**
+
+| Driver | Choose it for | What to know |
+|---|---|---|
+| Redis | jobs shared by processes and servers | ext-redis; workers poll |
+| PostgreSQL | a queue without another service, when you already run the database | ext-pdo_pgsql and one migration; a consumer of your own can wait for a notification instead of polling |
+| Memory | tests and single-process tools | jobs end with the process |
+| Null | code that dispatches, when no job should be kept | every job is dropped |
+
+Redis and PostgreSQL reserve a job with a lease. If the worker dies, the job
+comes back when the lease expires; an optional heartbeat renews the lease of a
+long job at the points where its handler cooperates. [Drivers](#drivers)
+
+**Jobs and failures**
+
+- **Dispatch.** Queue, priority, delay and number of retries for each job; time-ordered
+  UUIDv7 identifiers. [Dispatching](#dispatching)
+- **Batches.** Many jobs pushed in one atomic step, with counts of pending,
+  completed, failed and cancelled jobs. [Dispatching](#dispatching)
+- **Retries.** The backoff strategy sets the delay, and a failure that says when
+  to come back waits at least that long. With `RetryMiddleware`, which
+  `QueueServiceProvider::create()` adds, an error that a retry cannot fix goes
+  straight to the dead letters. [Failures](#failures-retries-and-dead-letters)
+- **Inspection.** Read the counts, look at waiting and failed jobs, and find,
+  remove, move or replay one. [Inspection](#inspection)
+- **Middleware.** Time limit, failure classification, deduplication and logging,
+  or your own class around the handler. [Middleware](#middleware)
+
+**Workers**
+
+- **One job at a time**, for blocking code; **fibers**, for several jobs that
+  give way to each other in one process; or **an event loop** shared with
+  servers and timers. [Workers](#workers)
+- **Shutdown.** Stop a worker yourself, on a cancellation token or after a number of
+  jobs; `QueueWorker` and the fiber worker also stop above a memory limit. A pool
+  stops the workers of one process together, on SIGTERM, SIGINT or SIGQUIT once you
+  register its signal handlers (ext-pcntl), and adds up their counters. The fiber
+  worker waits up to `workerDrainTimeoutSeconds` (30 by default) for the jobs in
+  flight, then abandons them.
+  [Workers](#workers)
+- **Console.** `queue:work` runs a worker in a `kariricode/console` application.
+  [From the console](#from-the-console)
+
+**Safety and operation**
+
+- **Signed payloads.** HMAC-SHA256 checked before a payload is decoded, and a
+  list of the job classes that may be rebuilt. Both are your choice, and off by
+  default in the drivers. JSON payloads keep the metadata readable; native
+  PHP serialization is the alternative. [Payload security](#payload-security)
+- **Outbox and inbox.** Relay events of `kariricode/orm` to the queue and apply
+  each effect once in your database. The package has the consumer and the
+  `Inbox` contract; the application writes the inbox on its own table.
+  [Transactional Outbox and Inbox](#transactional-outbox-and-inbox)
+- **Context.** A propagator carries headers, such as the trace, from the dispatch
+  to the job, and a context storage is cleared after each job. The included
+  `FiberContext` keeps tenants apart between fibers and refuses a job that
+  arrives without a tenant and a correlation identifier.
+  [Observability](#observability)
+- **Metrics and events.** Counters and latencies, lifecycle callbacks and PSR-14
+  events. [Observability](#observability)
+
+**Integrations**, each optional and with its own package
+
+- **Rate limits.** Any `RateLimiter` of `kariricode/contract`, such as
+  `kariricode/rate-limiter`, can slow the consumption of a queue.
+  [Drivers](#drivers)
+- **Promises.** `PromiseDispatcher` returns a `kariricode/async` promise that
+  settles when the job is stored, not when it has run.
+  [ADR-003](docs/adr/ADR-003-optional-ecosystem-bridges.md)
+- **Containers.** A service provider for a `kariricode/contract` container, and
+  a recipe for applications created by `kcli`. [Service provider](#service-provider)
+- **Extension points.** Another store, payload format, middleware or worker is a
+  class that implements the matching interface of `src/Contract`.
+  [SPEC-001](docs/spec/SPEC-001-queue-component.md)
+
 ## Requirements
 
 Requires PHP 8.4. Runtime dependencies: kariricode/async-primitives,
@@ -51,10 +166,10 @@ it:
 |---|---|
 | ext-pdo_pgsql | `Core\Driver\PostgresDriver` |
 | ext-redis | `Core\Driver\RedisDriver` |
-| kariricode/eventloop | `Integration\EventLoopWorker`, `Integration\CancellationBridge` |
-| kariricode/async | `Integration\PromiseDispatcher` |
-| kariricode/console ^6.1 or ^7.0 | `queue:work` |
-| kariricode/rate-limiter | a limiter for `Integration\RateLimitedDriver` |
+| kariricode/eventloop ^6.1 | `Integration\EventLoopWorker`, `Integration\CancellationBridge` |
+| kariricode/async ^6.2 | `Integration\PromiseDispatcher` |
+| kariricode/console ^7.1 | `queue:work` |
+| kariricode/rate-limiter ^4.3 | a limiter for `Integration\RateLimitedDriver` |
 | psr/event-dispatcher | `Integration\EventDispatchBridge` (PSR-14 events) |
 
 ## Installation
@@ -65,14 +180,21 @@ composer require kariricode/queue
 
 ## Usage
 
+Save this file as `queue.php` in the root of a Composer project and run
+`php queue.php`. It keeps the job in memory, so it needs no service, and prints
+`welcome mail for user 42, attempt 1`.
+
 ```php
-// illustrative — needs a Redis server
+<?php
+
+declare(strict_types=1);
+
+require 'vendor/autoload.php';
+
 use KaririCode\Queue\Contract\Job;
 use KaririCode\Queue\Contract\JobHandler;
-use KaririCode\Queue\Core\Driver\RedisDriver;
+use KaririCode\Queue\Core\Driver\MemoryDriver;
 use KaririCode\Queue\Core\JobEnvelope;
-use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
-use KaririCode\Queue\Core\Serializer\SignedJobSerializer;
 use KaririCode\Queue\Provider\QueueServiceProvider;
 
 final readonly class SendWelcomeEmail implements Job
@@ -89,6 +211,28 @@ final class SendWelcomeEmailHandler implements JobHandler
     }
 }
 
+$queue = QueueServiceProvider::create(driver: new MemoryDriver());
+$queue->registerHandler(SendWelcomeEmail::class, new SendWelcomeEmailHandler());
+
+$queue->dispatch(new SendWelcomeEmail(userId: 42));
+
+$worker = QueueServiceProvider::createWorker($queue);
+$worker->run(maxJobs: 1);
+
+assert($worker->processedCount === 1 && $worker->failedCount === 0);
+assert($queue->status()->isEmpty());
+```
+
+To share the jobs between a web process and a worker process, change the driver.
+The job, the handler and the calls stay the same:
+
+```php
+// illustrative — needs a Redis server
+use KaririCode\Queue\Core\Driver\RedisDriver;
+use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
+use KaririCode\Queue\Core\Serializer\SignedJobSerializer;
+use KaririCode\Queue\Provider\QueueServiceProvider;
+
 $redis = new \Redis();
 $redis->connect('127.0.0.1');
 
@@ -100,8 +244,7 @@ $queue->registerHandler(SendWelcomeEmail::class, new SendWelcomeEmailHandler());
 $queue->dispatch(new SendWelcomeEmail(userId: 42));
 
 // In the worker process, with the same handlers registered:
-QueueServiceProvider::createWorker($queue)->run(maxJobs: 1);
-// welcome mail for user 42, attempt 1
+QueueServiceProvider::createWorker($queue)->run();
 ```
 
 `create()` adds the default middleware: a 60-second job timeout and the
@@ -207,10 +350,10 @@ mutable singletons, transactions or globals outside that storage.
 
 ## Transactional Outbox and Inbox
 
-A payment and its event commit together in the ORM. A separate relay
-publishes the event. If that relay dies after the destination accepts a job, the
-next poll can enqueue another copy. The consumer deduplicates by event
-identity across both transport IDs.
+A payment and its event commit together in the ORM (`kariricode/orm` ^8.3). A
+separate relay publishes the event. If that relay dies after the destination
+accepts a job, the next poll can enqueue another copy. The consumer deduplicates
+by event identity across both transport IDs.
 
 ```php
 // illustrative — the application supplies a dedicated relay connection,
@@ -267,8 +410,8 @@ Middleware wraps the handler; the first one added is the outermost.
 | Middleware | What it does |
 |---|---|
 | `TimeoutMiddleware` | With ext-pcntl, outside a fiber, interrupts a job after its limit (one-second resolution); elsewhere counts the overrun without failing the job |
-| `RetryMiddleware` | Classifies failures: with your predicate, or by contract family (`Runtime` is retried) |
-| `DeduplicationMiddleware` | Skips a job whose id, or `dedup_key` stamp, succeeded within a TTL, in one process |
+| `RetryMiddleware` | Classifies failures: with your predicate, or by category. `Runtime` and its subfamilies are retried, and so are exceptions from outside the contract; an `\Error`, a `\LogicException` and the other families are not |
+| `DeduplicationMiddleware` | Skips a job whose id, or `dedup_key` stamp, succeeded within a TTL or is running, in one process. If the lease of the running job expires, its redelivery goes back to the queue. Give each `JobQueue` its own instance |
 | `LoggingMiddleware` | Start, completion and failure lines through your logger callable |
 
 ```php
@@ -352,6 +495,12 @@ through async-primitives' `SignalHandler`), and sums their counters.
 `CancellationBridge::bind($worker, $token)` stops a worker when an event-loop
 cancellation token is cancelled.
 
+One `stop()` ends one run: the run in progress or, when there is none, the next
+`run()` or `start()`, which then takes no job. This holds also after a run that
+ended by itself, at `maxJobs` or the memory limit: a `stop()` then ends the next
+one. Repeating a `stop()` that ended a run changes nothing, so a stopped worker
+can run again.
+
 ## Drivers
 
 | Capability | `MemoryDriver` | `RedisDriver` | `PostgresDriver` | `NullDriver` |
@@ -359,14 +508,14 @@ cancellation token is cancelled.
 | Priority, delays, atomic batches, dead letters, acknowledgement | yes | yes | yes | no |
 | Blocking pop | no | no | yes | no |
 
-`RedisDriver` keeps a queue's keys under one hash tag, so a queue lives in
-one Redis Cluster slot. Pop is one Lua script that reserves the next job
+`RedisDriver` takes a `\Redis` connection of ext-redis, not a `\RedisCluster`,
+and keeps a queue's keys under one hash tag. Pop is one Lua script that reserves the next job
 with a lease (`leaseSeconds`, 300 by default); a job whose lease expires is
 delivered again, and each such redelivery spends an attempt, so a job that
 keeps killing its worker ends up dead-lettered. Keep `leaseSeconds` above
 the longest job runtime unless heartbeat is enabled. With heartbeat, allow
 for the longest gap between renewals. Redis TIME governs lease expiry. A payload that does not
-decode is moved to a `poison` list. `MemoryDriver` keeps jobs in the
+decode, or that names another job than its record, is moved to a `poison` list. `MemoryDriver` keeps jobs in the
 process: tests and single-process tools.
 
 ### PostgreSQL
@@ -446,14 +595,23 @@ than your application can write to the backend, sign the payloads
 (HMAC-SHA256, verified before decoding) and list the job classes. A forged or altered payload fails with
 `SignatureMismatchException` 4042, a `MalformedPayloadException`, before any object is created.
 
+A worker that cannot restore a job moves its payload to the poison list (on
+PostgreSQL its row is marked `poison`) and does not try again, even when the cause
+would pass: a class that the worker does not have or does not list, a signature
+of another key, or an exception of the autoloader or of the job's own
+`__wakeup()`. Deploy a new job class, and its entry in the list, to every worker
+before the first job of that class is dispatched, and open connections in the
+handler, not in the job.
+
 ## Observability
 
 Metrics go to an async-primitives `MetricsCollector` (counters, gauges and
 latencies in milliseconds: `queue.dispatched`, `queue.job.duration`,
 `queue.job.failed`, `queue.driver.pop_error` and more, listed in SPEC-001
 §12). Lifecycle callbacks go to a `WorkerEventHandler`; `EventDispatchBridge`
-turns them into PSR-14 events. A listener that throws is counted and never
-affects a job.
+turns them into PSR-14 events: a job dispatched, processed, failed or retried,
+and a `QueueWorker` started. The other two workers report through metrics. A
+listener that throws is counted and never affects a job.
 
 ```php
 // illustrative — $driver comes from your application or an earlier example
@@ -525,6 +683,13 @@ the container when they are bound.
 ## Limits
 
 - On Redis and PostgreSQL, delivery is at least once: a job can run more than once, and each redelivery spends an attempt, so handlers must be idempotent ([ADR-009](docs/adr/ADR-009-redis-at-least-once-delivery.md)).
+- Payloads are not signed and any job class is accepted until you choose otherwise: a driver without a serializer uses `JsonJobSerializer` with no list. Whoever can write to that store can then have any class of the application unserialized. Signing does not hide the data, and changing the key means draining the queue ([Payload security](#payload-security), [ADR-010](docs/adr/ADR-010-payload-integrity.md)).
+- A time limit interrupts a job only with ext-pcntl and outside a fiber. Under the fiber and event-loop workers, or without ext-pcntl, a job that never returns holds its worker: give its I/O a timeout ([ADR-008](docs/adr/ADR-008-failure-classification-and-timeouts.md)).
+- `DeduplicationMiddleware` remembers jobs in one process: another worker does not see them. Dispatching has no option for the `dedup_key` and `timeout` stamps; only an envelope pushed through the driver carries them.
+- The package has no recurring schedule, no job chain and no callback at the end of a batch: read the batch's progress, or listen to the job events.
+- A job is as durable as its store. Redis without persistence, or with an eviction policy that may remove any key, can lose waiting jobs; the jobs of `MemoryDriver` end with the process.
+- Dead letters and payloads that do not decode stay in the store: nothing trims them. You can replay a dead letter. No method lists or replays a refused payload: on Redis, once its cause is gone, read it from the `poison` list and call `$driver->push($queue, $serializer->deserialize($payload))`. To delete either, use the store's own commands.
+- Under `RateLimitedDriver`, a poll of an empty queue spends quota too ([ADR-007](docs/adr/ADR-007-rate-limiting-delegation.md)).
 - Signal handlers are process-wide: registering one replaces any other pcntl handler for that signal ([ADR-001](docs/adr/ADR-001-signal-handler-composition.md)).
 - A bridge used without its package fails with PHP's class-not-found error: a plain installation pulls no event loop, promise library or PSR-14 dispatcher ([ADR-003](docs/adr/ADR-003-optional-ecosystem-bridges.md)).
 
@@ -532,7 +697,7 @@ the container when they are bound.
 
 Each failure is a final class on the base of its family in
 kariricode/exception, built only by its named constructors, one per rule
-(ADR-019). The family says who must act (KaririCode Specification 4.8.1
+(ADR-019). The family says who must act (KaririCode Specification 4.11.0
 §8.4): `Validation` for input the request's caller corrects, `Runtime` for
 a backend or for data from the store, which a later call may get past,
 `Configuration` for what only a change of the application's code or
@@ -541,11 +706,11 @@ messages start with `[QU_<code>]`.
 
 | Code | Class | Family | Named constructors |
 |---|---|---|---|
-| 4001 | `InvalidConfigurationException` | Configuration | `blank()`, `negative()`, `notPositive()`, `belowOne()` (each names the setting), `sleepRangeInverted()`, `bindingOfAnotherType()` (names the container entry) |
+| 4001 | `InvalidConfigurationException` | Configuration | `blank()`, `negative()`, `notPositive()`, `belowOne()`, `notAPort()`, `postgresRange()` (each names the setting), `sleepRangeInverted()`, `invalidContext()`, `dedicatedPostgresSession()`, `postgresText()`, `bindingOfAnotherType()` (names the container entry) |
 | 4010 | `PushFailedException` | Runtime | `onQueue()`: a push, or a dead-letter write |
 | 4011 | `PopFailedException` | Runtime | `onQueue()`: a pop, or a payload that does not decode |
 | 4012 | `AcknowledgeFailedException` | Runtime | `forJob()` |
-| 4014 | `OperationFailedException` | Runtime | `onQueue()`: a count, flush, inspection, move or batch |
+| 4014 | `OperationFailedException` | Runtime | `onQueue()`: a count, flush, inspection, move or batch; `staleLease()`: a delivery whose lease ended, also a redelivery that went back to the queue |
 | 4015 | `ScriptFailedException` | Runtime | `errorReply()`: a Lua script Redis rejected |
 | 4016 | `InconsistentBatchException` | Runtime | `countsDoNotAddUp()` |
 | 4017 | `TransactionFailedException` | Runtime | `aborted()` for a missing EXEC result, `partial()` for a failed command |
@@ -593,31 +758,44 @@ the typed data instead.
 
 ## Conformance
 
-This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`). Its quality record, measured on the CI run of the revision, is [QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md); the records of earlier versions stay in [docs/quality](docs/quality).
+This revision declares KaririCode Specification 4.11.0, ARFA 1.3 level 1 and ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`). Its quality record is [QD-V4110-COMPLIANCE](docs/quality/QD-V4110-COMPLIANCE.md).
+
+The records of earlier versions stay in [docs/quality](docs/quality), and [SECURITY.md](SECURITY.md) has the ASVS requirement map.
 
 | Standard | Declared in `composer.json` |
 |---|---|
-| KaririCode Specification | 4.8.1 |
+| KaririCode Specification | 4.11.0 |
 | ARFA | 1.3, level 1 |
 | OWASP ASVS | 5.0, level 1 |
 | Error codes | QU 4000–4099 |
 
 ## Compatibility
 
-The 86 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 5 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
+The 86 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.11.0 §32.3). The 5 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
+
+6.4.0 makes three exceptions, to correct wrong results:
+
+- `JobIdentifier` refuses a UUID with a line break after it ([ADR-015](docs/adr/ADR-015-monotonic-identifiers.md)).
+- Three kinds of stored jobs are refused with `MalformedPayloadException` and go to the poison list: an envelope of `PhpJobSerializer` with a field missing or with an identifier that is no lowercase UUID, a payload in Redis that names another job than its record, and a job that throws while PHP restores it ([Payload security](#payload-security), [ADR-010](docs/adr/ADR-010-payload-integrity.md)).
+- A `stop()` that comes while no run is in progress is kept for the next run, also after a run that ended by itself; it was lost before ([Workers](#workers), [ADR-006](docs/adr/ADR-006-worker-resilience.md)).
+
+All other jobs that 6.3 stored are read as before, and workers of 6.3 and 6.4 can share a queue.
 
 ## Development
 
-The quality gates run through KaririCode Devkit (`kcode` 1.9.0), with
-the configs committed at the root; `require-dev` holds only the optional
-integrations (kariricode/async, kariricode/eventloop, psr/event-dispatcher),
-and there is no Docker or Makefile.
+The tools come from
+[KaririCode Devkit](https://github.com/KaririCode-PHP/devkit) (`kcode`), with
+the configs committed at the root. Install once the release that
+[ci.yml](.github/workflows/ci.yml) pins by version and SHA-256, then run the
+commands below. `require-dev` holds only the optional integrations
+(kariricode/async, kariricode/console, kariricode/eventloop,
+psr/event-dispatcher), and there is no Docker or Makefile.
 
 ```bash
 composer install     # the runtime dependencies, from composer.lock
 kcode init           # the toolchain pinned in devkit.php, into .kcode/
 composer check       # style, PHPStan, Psalm, complexity, the suites, mutation
-composer security    # validate, audit of both locks, secret scan
+composer security    # validate, audit of both locks, secret scan, the fail-closed tests
 composer sbom        # CycloneDX 1.5 to sbom.cdx.json
 composer perf-cachegrind  # the queue-dispatch lane against its baseline (Valgrind; ADR-020)
 ```
@@ -626,6 +804,7 @@ composer perf-cachegrind  # the queue-dispatch lane against its baseline (Valgri
 
 - [SPEC-001](docs/spec/SPEC-001-queue-component.md): the normative behaviour.
 - [ADRs](docs/adr/): the decisions behind it.
+- [QD-V4110-COMPLIANCE: kariricode/queue 6.4.0](docs/quality/QD-V4110-COMPLIANCE.md)
 - [QD-V480-COMPLIANCE: kariricode/queue](docs/quality/QD-V480-COMPLIANCE.md)
 - [QD-V460-COMPLIANCE: kariricode/queue](docs/quality/QD-V460-COMPLIANCE.md)
 - [Quality report](docs/quality/QD-V433-COMPLIANCE.md): the gates and their numbers.

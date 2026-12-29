@@ -66,41 +66,11 @@ final class ExampleConformanceTest extends TestCase
         }
     }
 
-    /** The code of the first Example: (or Usage:) section, dedented. */
+    /** The ```php block that follows the first line `Example:`, or '' without one. */
     private static function example(string $doc): string
     {
-        $code = [];
-        $inside = false;
+        $text = (string) preg_replace('/^[ \t]*\*[ \t]?/m', '', $doc);
 
-        foreach (preg_split('/\R/', $doc) ?: [] as $line) {
-            $text = (string) preg_replace('/^\s*\/?\*+\/?\s?/', '', rtrim($line));
-
-            if (preg_match('/^(Example|Usage):\s*$/', $text) === 1) {
-                $inside = true;
-
-                continue;
-            }
-
-            if (!$inside) {
-                continue;
-            }
-
-            if (trim($text) === '') {
-                $code[] = '';
-
-                continue;
-            }
-
-            if (preg_match('/^\s{2,}/', $text) !== 1) {
-                break;
-            }
-
-            $code[] = $text;
-        }
-
-        $lines = array_filter($code, static fn(string $line): bool => trim($line) !== '');
-        $indent = $lines === [] ? 0 : min(array_map(static fn(string $line): int => \strlen($line) - \strlen(ltrim($line)), $lines));
-
-        return trim(implode("\n", array_map(static fn(string $line): string => substr($line, $indent), $code)));
+        return preg_match('/^Example:\s+```php\R(.*?)\R```$/ms', $text, $block) === 1 ? trim($block[1]) : '';
     }
 }

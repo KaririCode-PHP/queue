@@ -31,7 +31,20 @@ use Throwable;
  *
  * Example:
  *
- *     $queue->dispatch($job);   // Redis is down: PushFailedException QU_4010
+ * ```php
+ * use KaririCode\Queue\Exception\PushFailedException;
+ *
+ * // JobQueue::dispatch() reports a driver that could not store the job with it
+ * try {
+ *     throw PushFailedException::onQueue('mail', new RuntimeException('refused'));
+ * } catch (PushFailedException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->queueName === 'mail');
+ * assert($refused->getPrevious()?->getMessage() === 'refused');
+ * ```
  *
  * References: ADR-009 (Redis at-least-once delivery); KaririCode
  * Specification 4.8.1 §8.4; ADR-012, ADR-019.

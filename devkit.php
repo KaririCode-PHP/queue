@@ -18,7 +18,6 @@ return [
         'psalm' => '6.19.1',
         'php-cs-fixer' => '3.95.27',
         'infection/infection' => '0.35.5',
-        'tomasvotruba/cognitive-complexity' => '1.2.0',
         'giorgiosironi/eris' => '1.2.1',
     ],
     // Spec §13.4 (E-078): the instructions of the dispatch lane, in both

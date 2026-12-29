@@ -39,6 +39,30 @@ the decoder said, payload bytes included.
 The README recommends signing in production and an allow-list when the set
 of jobs is known.
 
+## Amendment — 2026-12-28: what 6.4.0 refuses
+
+`unserialize()` reports a damaged payload in more ways than a warning: a value that
+does not fit a typed property is a `TypeError`, and a job's own `__unserialize()` or
+`__wakeup()` can throw anything. It also restores an envelope with a field missing,
+and an identifier without validating it. The drivers expect a
+`MalformedPayloadException`, so such a job came back after every lease.
+
+- `UnserializeGuard` turns every exception and error of `unserialize()` into 4041,
+  with the cause chained.
+- `PhpJobSerializer` reads every field of the envelope and validates its identifier
+  again. A field without a value, or an identifier that is no lowercase UUID, is
+  4041. Only the lease receipt may be missing: versions before 6.2.0 did not write
+  it.
+- On Redis, as on PostgreSQL before, a payload that names another job than its
+  record is 4041 (ADR-009).
+
+Refusing these within 6.x is an exception to Specification 4.11.0 §32.3. The result
+was wrong before: an incomplete envelope, or a job that nobody could settle. Both
+serializers write the same bytes as in 6.3.0 and read what it wrote. A job whose
+trouble would pass, such as a connection that `__wakeup()` opens or a class that the
+worker does not have yet, is now refused too, and its payload stays in the poison
+list; 6.3.0 tried it again after the lease.
+
 ## Consequences
 
 - A forged or altered payload never reaches `unserialize()`.

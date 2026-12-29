@@ -32,10 +32,33 @@ use KaririCode\Queue\Exception\InvalidConfigurationException;
  *
  * Example:
  *
- *     $waiting = $inspector->peek('emails', limit: 20);
- *     foreach ($inspector->failed('emails') as $deadLetter) {
- *         $inspector->retryFailed('emails', $deadLetter->id->value);
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Contract\QueueInspector;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
+ *
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $driver = new MemoryDriver();
+ * $queue = new JobQueue($driver);
+ * $queue->dispatch(new SendInvoice(42), new DispatchOptions('billing', maxRetries: 0));
+ * $queue->processNext('billing');   // no handler: dead-lettered
+ *
+ * function replay(QueueInspector $inspector, string $name): void
+ * {
+ *     foreach ($inspector->failed($name) as $deadLetter) {
+ *         $inspector->retryFailed($name, $deadLetter->id->value);
  *     }
+ * }
+ * replay($driver, 'billing');
+ *
+ * assert(count($driver->peek('billing', limit: 20)) === 1);
+ * ```
  *
  * References: ADR-014 (Inspection and Batch Progress in the Driver).
  *

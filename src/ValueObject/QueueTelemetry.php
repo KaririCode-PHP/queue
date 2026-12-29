@@ -32,10 +32,24 @@ use KaririCode\Queue\Contract\WorkerEventHandler;
  *
  * Example:
  *
- *     use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
- *     use KaririCode\Queue\ValueObject\QueueTelemetry;
+ * ```php
+ * use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\ValueObject\QueueTelemetry;
  *
- *     $telemetry = new QueueTelemetry(metrics: new InMemoryMetricsCollector());
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $metrics = new InMemoryMetricsCollector();
+ * $queue = new JobQueue(new MemoryDriver(), telemetry: new QueueTelemetry(metrics: $metrics));
+ * $queue->dispatch(new SendInvoice(42));
+ *
+ * assert($metrics->snapshot()->counters['queue.dispatched'] === 1);
+ * ```
  *
  * @see https://opentelemetry.io/docs/specs/otel/context/
  *

@@ -32,7 +32,19 @@ use KaririCode\Exception\RuntimeException;
  *
  * Example:
  *
- *     new BatchProgress(id: 'b-1', total: 2, completed: 3);   // InconsistentBatchException QU_4016
+ * ```php
+ * use KaririCode\Queue\Core\BatchProgress;
+ * use KaririCode\Queue\Exception\InconsistentBatchException;
+ *
+ * try {
+ *     new BatchProgress(id: 'batch-7', total: 2, completed: 3);
+ * } catch (InconsistentBatchException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->batchId === 'batch-7');
+ * ```
  *
  * References: ADR-014 (inspection and batch progress); KaririCode
  * Specification 4.8.1 §8.4; ADR-012, ADR-019.

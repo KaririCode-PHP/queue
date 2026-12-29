@@ -10,9 +10,9 @@ use KaririCode\Queue\Exception\MalformedPayloadException;
 /**
  * unserialize() without error suppression.
  *
- * Converts the warnings unserialize() emits for malformed input into
- * MalformedPayloadException, with the warning chained, and applies the
- * allowed_classes restriction.
+ * Converts what unserialize() reports for malformed input, a warning or an
+ * error it throws, into MalformedPayloadException, with the cause chained, and
+ * applies the allowed_classes restriction.
  *
  * Preconditions: $allowedClasses null allows every class; a list restricts
  * unserialize() to those classes.
@@ -49,6 +49,11 @@ final class UnserializeGuard
         try {
             /** @var mixed $value */
             $value = \unserialize($bytes, ['allowed_classes' => $allowedClasses ?? true]);
+        } catch (MalformedPayloadException $rejected) {
+            throw $rejected;
+        } catch (\Throwable $throwable) {
+            // A class that is not allowed, or a value that does not fit a typed property
+            throw DecodeFailedException::unserializeRejected($throwable);
         } finally {
             restore_error_handler();
         }

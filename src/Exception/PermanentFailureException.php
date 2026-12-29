@@ -33,7 +33,33 @@ use Throwable;
  *
  * Example:
  *
- *     $retry->process($envelope, $next);   // the handler throws a Validation failure: PermanentFailureException QU_4023
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobIdentifier;
+ * use KaririCode\Queue\Core\Middleware\RetryMiddleware;
+ * use KaririCode\Queue\Exception\PermanentFailureException;
+ *
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $now = new DateTimeImmutable('2026-03-01 12:00:00');
+ * $envelope = new JobEnvelope(new SendInvoice(42), JobIdentifier::at($now), $now);
+ *
+ * try {
+ *     (new RetryMiddleware())->process($envelope, function (): void {
+ *         throw new LogicException('invoice has no customer');   // a retry cannot fix this
+ *     });
+ * } catch (PermanentFailureException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->jobId === $envelope->id->value);
+ * assert($refused->getPrevious() instanceof LogicException);
+ * ```
  *
  * References: ADR-008; ADR-018 (retry by category); KaririCode
  * Specification 4.8.1 §8.4; ADR-012, ADR-019.

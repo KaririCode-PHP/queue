@@ -30,7 +30,20 @@ use KaririCode\Exception\RuntimeException;
  *
  * Example:
  *
- *     $driver->acknowledge('mail', $envelope);   // the script fails: ScriptFailedException QU_4015
+ * ```php
+ * use KaririCode\Queue\Exception\ScriptFailedException;
+ *
+ * // RedisDriver throws it when a Lua script ends with an error reply
+ * try {
+ *     throw ScriptFailedException::errorReply('acknowledge', 'mail', 'OOM command');
+ * } catch (ScriptFailedException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->redisError === 'OOM command');
+ * assert($refused->operation === 'acknowledge');
+ * ```
  *
  * References: ADR-009; KaririCode Specification 4.8.1 §8.4; ADR-012,
  * ADR-019.

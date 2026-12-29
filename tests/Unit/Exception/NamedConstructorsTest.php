@@ -28,6 +28,7 @@ use KaririCode\Queue\Exception\WeakSigningKeyException;
 use KaririCode\Queue\Exception\WorkerMisuseException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
@@ -97,6 +98,7 @@ final class NamedConstructorsTest extends TestCase
         yield 'DecodeFailedException::headersNotStrings' => [static fn(): QueueException => DecodeFailedException::headersNotStrings(), QuCode::DecodeFailed, Runtime::class, '[QU_4041] The headers of the context must map strings to strings.', []];
         yield 'DecodeFailedException::stampNamesNotStrings' => [static fn(): QueueException => DecodeFailedException::stampNamesNotStrings(), QuCode::DecodeFailed, Runtime::class, '[QU_4041] The names of the stamps must be strings.', []];
         yield 'DecodeFailedException::jobDataNotBase64' => [static fn(): QueueException => DecodeFailedException::jobDataNotBase64(), QuCode::DecodeFailed, Runtime::class, '[QU_4041] The envelope field "job_data" is not valid base64.', ['field' => 'job_data']];
+        yield 'DecodeFailedException::ofAnotherRecord' => [static fn(): QueueException => DecodeFailedException::ofAnotherRecord(), QuCode::DecodeFailed, Runtime::class, '[QU_4041] The payload names another job or batch than the record that holds it.', []];
         yield 'DecodeFailedException::jobNotAllowed' => [static fn(): QueueException => DecodeFailedException::jobNotAllowed(), QuCode::DecodeFailed, Runtime::class, '[QU_4041] The job data does not hold an allowed job of the class the payload names.', []];
         yield 'DecodeFailedException::envelopeNotAllowed' => [static fn(): QueueException => DecodeFailedException::envelopeNotAllowed(), QuCode::DecodeFailed, Runtime::class, '[QU_4041] The payload does not deserialize to an allowed JobEnvelope.', []];
         yield 'DecodeFailedException::unserializeRejected' => [static fn(): QueueException => DecodeFailedException::unserializeRejected(previous: new \RuntimeException('READONLY')), QuCode::DecodeFailed, Runtime::class, '[QU_4041] unserialize() rejected the payload.', []];
@@ -159,6 +161,15 @@ final class NamedConstructorsTest extends TestCase
             self::assertSame('EXECABORT Transaction discarded', $exception->redisError);
             self::assertStringNotContainsString('EXECABORT', $exception->getMessage());
         }
+    }
+
+    #[Group('fail-closed')]
+    #[Test]
+    public function aQueueNameCannotForgeALogLine(): void
+    {
+        $message = PushFailedException::onQueue("mail\n[CRITICAL] forged", new \RuntimeException())->getMessage();
+
+        self::assertStringNotContainsString("\n", $message);
     }
 
     #[Test]

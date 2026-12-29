@@ -18,6 +18,7 @@ use KaririCode\Queue\Tests\Fixture\ManualClock;
 use KaririCode\Queue\Tests\Fixture\RequiresProgress;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RequiresFunction;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -227,6 +228,7 @@ final class RedisDriverTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function crashLoopingJobIsDeadLetteredWithoutRunningAgain(): void
     {
         $driver = $this->driver(leaseSeconds: 1);
@@ -242,6 +244,7 @@ final class RedisDriverTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function undecodablePayloadIsQuarantinedAndDoesNotBlockTheQueue(): void
     {
         $driver = $this->driver();
@@ -261,6 +264,31 @@ final class RedisDriverTest extends TestCase
         self::assertFalse($this->redis->hGet($this->prefix . '{q}:jobs', 'broken'));
         self::assertFalse($this->redis->hGet($this->prefix . '{q}:deliveries', 'broken'));
         self::assertSame('healthy', self::payload($driver->pop('q')));
+    }
+
+    #[Test]
+    #[Group('fail-closed')]
+    public function aPayloadThatNamesAnotherJobIsQuarantined(): void
+    {
+        $driver = $this->driver();
+        $record = '0192f3a4-7b1c-7def-8a12-3456789abcde';
+        $envelope = $this->envelope('named by the payload');
+        $driver->push('q', $envelope);
+        $stored = $this->redis->hGet($this->prefix . '{q}:jobs', $envelope->id->value);
+        self::assertIsString($stored);
+        $this->redis->hSet($this->prefix . '{q}:jobs', $record, $stored);
+        $this->redis->zAdd($this->prefix . '{q}:ready', -9_000_000_000_000_000, $record);
+
+        try {
+            $driver->pop('q');
+            self::fail('DriverFailureException expected');
+        } catch (DriverFailureException $exception) {
+            self::assertInstanceOf(MalformedPayloadException::class, $exception->getPrevious());
+        }
+
+        self::assertSame(1, $this->redis->lLen($this->prefix . '{q}:poison'));
+        self::assertFalse($this->redis->hGet($this->prefix . '{q}:jobs', $record));
+        self::assertSame('named by the payload', self::payload($driver->pop('q')));
     }
 
     #[Test]
@@ -382,6 +410,7 @@ final class RedisDriverTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aRedeliveryWithinTheBudgetRunsAndTheOneAfterIsDeadLettered(): void
     {
         $driver = $this->driver(leaseSeconds: 1);

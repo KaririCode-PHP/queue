@@ -17,6 +17,7 @@ use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use KaririCode\Queue\Tests\Fixture\StubRateLimiter;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -27,6 +28,7 @@ final class RateLimitedDriverTest extends TestCase
     use ReadsMetrics;
 
     #[Test]
+    #[Group('fail-closed')]
     public function collectorFailurePreservesRateLimitDenial(): void
     {
         $metrics = $this->createMock(MetricsCollector::class);

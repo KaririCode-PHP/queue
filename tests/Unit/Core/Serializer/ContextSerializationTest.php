@@ -12,6 +12,7 @@ use KaririCode\Queue\Core\Serializer\SignedJobSerializer;
 use KaririCode\Queue\Exception\MalformedPayloadException;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -35,6 +36,7 @@ final class ContextSerializationTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aHeaderValueMustBeAString(): void
     {
         $serializer = new JsonJobSerializer();

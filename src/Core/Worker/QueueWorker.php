@@ -23,7 +23,8 @@ use Random\Randomizer;
  *
  * Preconditions: run() blocks; sleep bounds are in milliseconds and the
  * memory limit in MB, checked after each job; run(maxJobs: N) returns after
- * N jobs of that run, 0 means no limit, and a stopped worker can run again.
+ * N jobs of that run, 0 means no limit, and a stopped worker can run again. A
+ * stop() before run() ends that run before it takes a job.
  *
  * Thread-safety: one run() at a time per instance.
  *
@@ -40,10 +41,32 @@ use Random\Randomizer;
  *
  * Example:
  *
- *     use KaririCode\Queue\ValueObject\QueueConfiguration;
- *     use KaririCode\Queue\Core\Worker\QueueWorker;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Contract\JobHandler;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Core\Worker\QueueWorker;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
+ * use KaririCode\Queue\ValueObject\QueueConfiguration;
  *
- *     (new QueueWorker($queue, new QueueConfiguration(name: 'billing', workerMemoryLimitMb: 256)))->run();
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->registerHandler(SendInvoice::class, new class implements JobHandler {
+ *     public function handle(Job $job, JobEnvelope $envelope): void {}
+ * });
+ * $queue->dispatch(new SendInvoice(42), new DispatchOptions(queue: 'billing'));
+ *
+ * $worker = new QueueWorker($queue, new QueueConfiguration(name: 'billing'));
+ * $worker->run(maxJobs: 1);   // without a limit it polls until stop()
+ *
+ * assert($worker->processedCount === 1 && $worker->failedCount === 0);
+ * ```
  *
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/PollingConsumer.html
  *
@@ -55,7 +78,7 @@ final class QueueWorker implements Worker
 {
     use MemoryGuard;
 
-    private bool $shouldRun = false;
+    private readonly StopRequest $stopRequest;
     public private(set) string $workerId;
     public private(set) int $processedCount = 0;
     public private(set) int $failedCount = 0;
@@ -78,6 +101,7 @@ final class QueueWorker implements Worker
         ?QueueTelemetry $telemetry = null,
     ) {
         $config ??= new QueueConfiguration();
+        $this->stopRequest = new StopRequest();
         $this->queueName = $config->name;
         $this->minSleepMs = $config->workerMinSleepMs;
         $this->maxSleepMs = $config->workerMaxSleepMs;
@@ -91,7 +115,7 @@ final class QueueWorker implements Worker
     #[\Override]
     public function run(int $maxJobs = 0): void
     {
-        $this->shouldRun = true;
+        $this->stopRequest->begin();
         $this->emit(fn(WorkerEventHandler $events) => $events->onWorkerStarted($this->workerId, $this->queueName));
         $this->metrics?->increment('queue.worker.started');
 
@@ -115,7 +139,7 @@ final class QueueWorker implements Worker
             }
         }
 
-        $this->shouldRun = false;
+        $this->stopRequest->end();
         $this->emit(fn(WorkerEventHandler $events) => $events->onWorkerStopped($this->workerId));
         $this->metrics?->increment('queue.worker.stopped');
         $this->metrics?->gauge('queue.worker.jobs_processed', $this->processedCount);
@@ -165,13 +189,13 @@ final class QueueWorker implements Worker
     #[\Override]
     public function stop(): void
     {
-        $this->shouldRun = false;
+        $this->stopRequest->request();
     }
 
     #[\Override]
     public function isRunning(): bool
     {
-        return $this->shouldRun;
+        return $this->stopRequest->running;
     }
 
 }

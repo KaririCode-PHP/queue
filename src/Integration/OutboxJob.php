@@ -14,9 +14,20 @@ use KaririCode\Queue\Exception\DecodeFailedException;
  * correlationId string properties. The event ID is unique within the outbox.
  * Thread-safety: immutable.
  * Side effects: none.
+ *
  * Example:
  *
- *     $job = new OutboxJob($eventId, $eventType, $payload);
+ * ```php
+ * use KaririCode\Queue\Integration\OutboxJob;
+ *
+ * $payload = json_encode([
+ *     'eventId' => 'ev-1', 'eventType' => 'order.paid',
+ *     'tenantId' => 'shop', 'correlationId' => 'order-881',
+ * ]);
+ * $job = new OutboxJob('ev-1', 'order.paid', $payload);
+ *
+ * assert($job->context() === ['tenant_id' => 'shop', 'correlation_id' => 'order-881']);
+ * ```
  *
  * References: ADR-022, SPEC-001 §11.
  *

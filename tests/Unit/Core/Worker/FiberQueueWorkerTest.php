@@ -22,6 +22,7 @@ use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -46,6 +47,7 @@ final class FiberQueueWorkerTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aFailedRestoreClearsPriorHeadersAndTypedSlots(): void
     {
         $context = new FiberContext();
@@ -74,6 +76,7 @@ final class FiberQueueWorkerTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function strictQueueAndWorkerRejectDifferentPropagators(): void
     {
         $strict = new QueueConfiguration(multiTenant: true);
@@ -84,6 +87,7 @@ final class FiberQueueWorkerTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function anAlreadyFullHeapDoesNotAdmitTheFirstJob(): void
     {
         [$driver, $queue] = $this->queue(1);
@@ -114,6 +118,7 @@ final class FiberQueueWorkerTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function strictModeRejectsSharedOrMismatchedStorageBeforeConsumption(): void
     {
         $context = new FiberContext();
@@ -132,6 +137,7 @@ final class FiberQueueWorkerTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function missingTenantCannotReachTheHandlerAndRootStateIsPreserved(): void
     {
         $context = new FiberContext();
@@ -167,6 +173,7 @@ final class FiberQueueWorkerTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function synchronousCompletionCannotBypassTheGuardBeforeAnotherPop(): void
     {
         $held = [];
@@ -284,6 +291,7 @@ final class FiberQueueWorkerTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function drainAbandonsJobsThatNeverFinish(): void
     {
         $metrics = new InMemoryMetricsCollector();

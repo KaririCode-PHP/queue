@@ -29,11 +29,31 @@ use KaririCode\Queue\Core\JobEnvelope;
  *
  * Example:
  *
- *     use KaririCode\Queue\Integration\EventDispatchBridge;
- *     use KaririCode\Queue\ValueObject\QueueTelemetry;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Event\JobDispatched;
+ * use KaririCode\Queue\Integration\EventDispatchBridge;
+ * use KaririCode\Queue\ValueObject\QueueTelemetry;
+ * use Psr\EventDispatcher\EventDispatcherInterface;
  *
- *     // EventDispatchBridge is the bundled implementation: it forwards to PSR-14
- *     $telemetry = new QueueTelemetry(events: new EventDispatchBridge($psr14Dispatcher));
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * // EventDispatchBridge is the shipped implementation: it forwards to PSR-14
+ * $dispatcher = new class implements EventDispatcherInterface {
+ *     public array $events = [];
+ *     public function dispatch(object $event): object { return $this->events[] = $event; }
+ * };
+ * $telemetry = new QueueTelemetry(events: new EventDispatchBridge($dispatcher));
+ * $queue = new JobQueue(new MemoryDriver(), telemetry: $telemetry);
+ * $queue->dispatch(new SendInvoice(42));
+ *
+ * assert($dispatcher->events[0] instanceof JobDispatched);
+ * ```
  *
  * References: ADR-003 (Optional Ecosystem Bridges via suggest); ADR-006
  * (Worker Resilience to Driver Faults).

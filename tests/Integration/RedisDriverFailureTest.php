@@ -27,6 +27,7 @@ use KaririCode\Queue\Tests\Fixture\ScriptedRedis;
 use KaririCode\Queue\Tests\Fixture\UnencodableJob;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -160,6 +161,7 @@ final class RedisDriverFailureTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aMalformedReservationNeverBecomesAJob(): void
     {
         $driver = $this->driver();
@@ -394,6 +396,7 @@ final class RedisDriverFailureTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aPoisonPayloadThatCannotBeQuarantinedStaysReserved(): void
     {
         $signed = new SignedJobSerializer(new JsonJobSerializer(), str_repeat('k', 32));

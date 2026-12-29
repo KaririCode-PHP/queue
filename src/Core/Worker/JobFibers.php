@@ -27,23 +27,22 @@ namespace KaririCode\Queue\Core\Worker;
  *
  * Example:
  *
- *     use KaririCode\Queue\Contract\Job;
- *     use KaririCode\Queue\Contract\JobHandler;
- *     use KaririCode\Queue\Core\JobEnvelope;
- *     use KaririCode\Queue\Core\Worker\JobFibers;
+ * ```php
+ * use KaririCode\Queue\Core\Worker\JobFibers;
  *
- *     final class ImportFeedHandler implements JobHandler
- *     {
- *         public function __construct(private JobFibers $fibers) {}
+ * $fibers = new JobFibers();
+ * $job = new Fiber(function () use ($fibers): void {
+ *     $fibers->cooperate();   // suspends an adopted fiber only
+ * });
+ * $fibers->adopt($job);
  *
- *         public function handle(Job $job, JobEnvelope $envelope): void
- *         {
- *             foreach ($job->pages as $page) {
- *                 // ... fetch and store one page ...
- *                 $this->fibers->cooperate(); // the worker runs other jobs in between
- *             }
- *         }
- *     }
+ * $signal = $job->start();
+ * assert($job->isSuspended() && $fibers->isCooperation($signal));
+ *
+ * $job->resume();
+ * assert($job->isTerminated());
+ * $fibers->cooperate();   // outside a job fiber: does nothing
+ * ```
  *
  * @see https://www.php.net/manual/en/class.fiber.php
  *

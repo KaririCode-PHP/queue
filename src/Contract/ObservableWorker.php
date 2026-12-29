@@ -23,7 +23,30 @@ namespace KaririCode\Queue\Contract;
  *
  * Example:
  *
- *     printf("%s: %d processed, %d failed\n", $worker->workerId, $worker->processedCount, $worker->failedCount);
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Contract\ObservableWorker;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Core\Worker\QueueWorker;
+ *
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * function report(ObservableWorker $worker): string
+ * {
+ *     return "{$worker->processedCount} processed, {$worker->failedCount} failed";
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->dispatch(new SendInvoice(42));   // no handler is registered, so it fails
+ * $worker = new QueueWorker($queue);
+ * $worker->run(maxJobs: 1);
+ *
+ * assert(report($worker) === '1 processed, 1 failed');
+ * ```
  *
  * References: ADR-005 (Fiber-Native Workers for In-Process Concurrency).
  *

@@ -8,6 +8,7 @@ use KaririCode\EventLoop\Contract\EventLoop;
 use KaririCode\Queue\Contract\ObservableWorker;
 use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Core\QueueMetrics;
+use KaririCode\Queue\Core\Worker\StopRequest;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 use Random\Randomizer;
@@ -25,6 +26,8 @@ use Random\Randomizer;
  *
  * Lifecycle guarantees:
  *   - start() and stop() are idempotent.
+ *   - stop() before start() is kept: that start() schedules no poll, and the
+ *     one after it does.
  *   - stop() called from inside a job (e.g. a cancelled token bound via
  *     CancellationBridge) is honoured: no further poll is scheduled.
  *   - Driver faults never break the timer chain (JobQueue::tryPop,
@@ -54,13 +57,30 @@ use Random\Randomizer;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\LoopFactory;
- *     use KaririCode\Queue\Integration\EventLoopWorker;
- *     use KaririCode\Queue\ValueObject\QueueConfiguration;
+ * ```php
+ * use KaririCode\EventLoop\LoopFactory;
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Integration\EventLoopWorker;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
+ * use KaririCode\Queue\ValueObject\QueueConfiguration;
  *
- *     $loop = LoopFactory::create();
- *     (new EventLoopWorker($loop, $queue, new QueueConfiguration(name: 'billing')))->start();
- *     $loop->run(); // polls the queue between the loop's other work
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->dispatch(new SendInvoice(42), new DispatchOptions(queue: 'billing'));
+ * $loop = LoopFactory::create();
+ *
+ * $worker = new EventLoopWorker($loop, $queue, new QueueConfiguration(name: 'billing'));
+ * $worker->start(maxJobs: 1);   // without a limit it polls until stop()
+ * $loop->run();
+ *
+ * assert($worker->processedCount === 1 && !$worker->isRunning());
+ * ```
  *
  * @see https://github.com/KaririCode-PHP/eventloop
  *
@@ -72,7 +92,7 @@ final class EventLoopWorker implements ObservableWorker
 {
     public readonly string $workerId;
     private ?string $timerId = null;
-    private bool $running = false;
+    private readonly StopRequest $stopRequest;
     private float $currentIntervalMs;
     public private(set) int $processedCount = 0;
     public private(set) int $failedCount = 0;
@@ -101,6 +121,7 @@ final class EventLoopWorker implements ObservableWorker
         ?QueueTelemetry $telemetry = null,
     ) {
         $config ??= new QueueConfiguration();
+        $this->stopRequest = new StopRequest();
         $this->queueName = $config->name;
         $this->baseIntervalMs = $config->workerMinSleepMs;
         $this->maxIntervalMs = $config->workerMaxSleepMs;
@@ -117,28 +138,40 @@ final class EventLoopWorker implements ObservableWorker
      */
     public function start(int $maxJobs = 0): void
     {
-        if ($this->running) {
+        if ($this->isRunning()) {
             return;
         }
 
         $this->maxJobs = $maxJobs;
         $this->handled = 0;
-        $this->running = true;
+        $this->stopRequest->begin();
         ++$this->generation;
         $this->currentIntervalMs = $this->baseIntervalMs;
         $this->metrics?->increment('queue.evloop_worker.started');
+
+        if (!$this->isRunning()) { // stop() came before this start()
+            $this->endPolling();
+
+            return;
+        }
+
         $this->scheduleNextPoll(0.0);
     }
 
     #[\Override]
     public function stop(): void
     {
-        if (!$this->running) {
-            return;
+        $wasRunning = $this->isRunning();
+        $this->stopRequest->request();
+
+        if ($wasRunning) {
+            $this->endPolling();
         }
+    }
 
-        $this->running = false;
-
+    /** Leave no poll behind and report the end of the run. */
+    private function endPolling(): void
+    {
         if ($this->timerId !== null) {
             $this->loop->cancel($this->timerId);
             $this->timerId = null;
@@ -151,7 +184,7 @@ final class EventLoopWorker implements ObservableWorker
     #[\Override]
     public function isRunning(): bool
     {
-        return $this->running;
+        return $this->stopRequest->running;
     }
 
     // ── Polling ──────────────────────────────────────────────────────────
@@ -187,7 +220,10 @@ final class EventLoopWorker implements ObservableWorker
             }
 
             if (++$this->handled === $this->maxJobs) {
-                $this->stop();
+                if ($this->isRunning()) { // a job that stopped the worker has already ended this run
+                    $this->stopRequest->end();
+                    $this->endPolling();
+                }
 
                 return;
             }

@@ -26,11 +26,20 @@ use Throwable;
  *
  * Example:
  *
- *     try {
- *         $queue->dispatch($job);
- *     } catch (QueueException $e) {
- *         // $e->errorCode is a QuCode
- *     }
+ * ```php
+ * use KaririCode\Queue\Core\JobIdentifier;
+ * use KaririCode\Queue\Exception\QuCode;
+ * use KaririCode\Queue\Exception\QueueException;
+ *
+ * try {
+ *     new JobIdentifier('42');   // any failure of the package
+ * } catch (QueueException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->errorCode === QuCode::InvalidIdentifier);
+ * ```
  *
  * References: ADR-012, ADR-019.
  *

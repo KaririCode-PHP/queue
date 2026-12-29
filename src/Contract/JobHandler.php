@@ -7,7 +7,7 @@ namespace KaririCode\Queue\Contract;
 use KaririCode\Queue\Core\JobEnvelope;
 
 /**
- * Processes a specific job type.
+ * Does the work of one job class, such as sending the mail or calling the partner's API.
  *
  * Handlers are registered per job FQCN in the JobQueue.
  * The envelope provides metadata (attempts, priority, timestamps)
@@ -27,19 +27,31 @@ use KaririCode\Queue\Core\JobEnvelope;
  *
  * Example:
  *
- *     use KaririCode\Queue\Contract\Job;
- *     use KaririCode\Queue\Contract\JobHandler;
- *     use KaririCode\Queue\Core\JobEnvelope;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Contract\JobHandler;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobQueue;
  *
- *     final class SendInvoiceHandler implements JobHandler
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $handler = new class implements JobHandler {
+ *     public array $sent = [];
+ *     public function handle(Job $job, JobEnvelope $envelope): void
  *     {
- *         public function handle(Job $job, JobEnvelope $envelope): void
- *         {
- *             // send the invoice; throwing here fails this attempt ($envelope->attempts)
- *         }
+ *         $this->sent[] = $job->invoiceId;   // throwing here fails this attempt
  *     }
+ * };
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->registerHandler(SendInvoice::class, $handler);
+ * $queue->dispatch(new SendInvoice(42));
  *
- *     $queue->registerHandler(SendInvoice::class, new SendInvoiceHandler());
+ * assert($queue->processNext()->success && $handler->sent === [42]);
+ * ```
  *
  * References: ADR-004 (Middleware Pipeline over Stamp and Trait Patterns);
  * ADR-008 (Failure Classification and Timeout Semantics).

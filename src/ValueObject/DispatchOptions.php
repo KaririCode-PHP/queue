@@ -28,10 +28,28 @@ use KaririCode\Queue\Exception\InvalidInputException;
  *
  * Example:
  *
- *     use KaririCode\Queue\Enum\JobPriority;
- *     use KaririCode\Queue\ValueObject\DispatchOptions;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Enum\JobPriority;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
  *
- *     $queue->dispatch(new SendInvoice(42), new DispatchOptions(queue: 'billing', priority: JobPriority::High, delaySeconds: 60));
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $envelope = $queue->dispatch(new SendInvoice(42), new DispatchOptions(
+ *     queue: 'billing',
+ *     priority: JobPriority::High,
+ *     delaySeconds: 60,
+ * ));
+ *
+ * assert($envelope->queueName === 'billing' && $envelope->delaySeconds === 60);
+ * assert($queue->tryPop('billing') === null);   // not due yet
+ * ```
  *
  * @see https://refactoring.guru/introduce-parameter-object
  *

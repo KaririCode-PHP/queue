@@ -20,9 +20,23 @@ use KaririCode\Queue\ValueObject\QueueTelemetry;
  * the SQL row is locked. Only application configuration selects a queue.
  * Thread-safety: one publisher and dedicated connection per relay worker.
  * Side effects: dispatch, or throw so that the relay accounts for failure.
+ *
  * Example:
  *
- *     $relay->poll($publisher->publish(...));
+ * ```php
+ * // illustrative: needs a running Redis (or PostgreSQL) server and the ORM's OutboxRelay
+ * use KaririCode\Queue\Core\Driver\RedisDriver;
+ * use KaririCode\Queue\Integration\OutboxPublisher;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
+ *
+ * $redis = new \Redis();
+ * $redis->connect('127.0.0.1');
+ * $publisher = new OutboxPublisher(new RedisDriver($redis), [
+ *     'order.paid' => new DispatchOptions(queue: 'billing'),
+ * ]);
+ *
+ * $relay->poll($publisher->publish(...));
+ * ```
  *
  * References: ADR-022, SPEC-001 §11.
  *

@@ -16,11 +16,41 @@ namespace KaririCode\Queue\Event;
  *
  * Example:
  *
- *     use KaririCode\Queue\Event\JobRetried;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Contract\JobHandler;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Event\JobRetried;
+ * use KaririCode\Queue\Integration\EventDispatchBridge;
+ * use KaririCode\Queue\ValueObject\QueueTelemetry;
+ * use Psr\EventDispatcher\EventDispatcherInterface;
  *
- *     $listener = static function (JobRetried $event) use ($logger): void {
- *         $logger->info('job retried', ['job' => $event->jobId, 'in_seconds' => $event->delaySeconds, 'attempt' => $event->attempt]);
- *     };
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $dispatcher = new class implements EventDispatcherInterface {
+ *     public array $events = [];
+ *     public function dispatch(object $event): object { return $this->events[] = $event; }
+ * };
+ * $telemetry = new QueueTelemetry(events: new EventDispatchBridge($dispatcher));
+ * $queue = new JobQueue(new MemoryDriver(), telemetry: $telemetry);
+ * $queue->registerHandler(SendInvoice::class, new class implements JobHandler {
+ *     public function handle(Job $job, JobEnvelope $envelope): void
+ *     {
+ *         throw new RuntimeException('mail server unavailable');
+ *     }
+ * });
+ * $queue->dispatch(new SendInvoice(42));
+ * $queue->processNext();
+ *
+ * $event = $dispatcher->events[2];   // after JobDispatched and JobFailed
+ * assert($event instanceof JobRetried);
+ * assert($event->attempt === 1 && $event->delaySeconds > 0);
+ * ```
  *
  * References: ADR-002 (Retry Backoff Delegated to AsyncPrimitives'
  * BackoffStrategy); ADR-003 (Optional Ecosystem Bridges via suggest).

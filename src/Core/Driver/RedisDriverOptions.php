@@ -25,10 +25,14 @@ use KaririCode\Queue\Exception\InvalidConfigurationException;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\Driver\RedisDriverOptions;
+ * ```php
+ * use KaririCode\Queue\Core\Driver\RedisDriverOptions;
  *
- *     // A job reserved longer than its lease goes to another worker: keep the lease above the slowest job
- *     $options = new RedisDriverOptions(prefix: 'app:', leaseSeconds: 300);
+ * // A job reserved longer than its lease goes to another worker
+ * $options = new RedisDriverOptions(prefix: 'shop:', leaseSeconds: 900);
+ *
+ * assert($options->prefix === 'shop:' && $options->batchTtlSeconds === 604_800);
+ * ```
  *
  * @see https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/#hash-tags
  *

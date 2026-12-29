@@ -83,6 +83,7 @@ final class JobIdentifierTest extends TestCase
         yield 'empty' => [''];
         yield 'free text' => ['job-1'];
         yield 'pre-4.0 format (no version bits)' => ['19a3f2c1-0b2d-4e5f-a6b7-c8d9e0f1a2b3' . 'x'];
+        yield 'a line break at the end' => ["0192f3a4-7b1c-7def-8a12-3456789abcde\n"];
         yield 'version 0' => ['0192f3a4-7b1c-0def-8a12-3456789abcde'];
         yield 'wrong variant' => ['0192f3a4-7b1c-7def-4a12-3456789abcde'];
     }

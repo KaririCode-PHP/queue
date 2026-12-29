@@ -19,10 +19,25 @@ namespace KaririCode\Queue\Core;
  *
  * Example:
  *
- *     $result = $queue->processNext('billing');
- *     if ($result !== null && !$result->success) {
- *         $logger->warning('job failed', ['ms' => $result->durationMs, 'error' => $result->errorMessage]);
- *     }
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Exception\HandlerNotFoundException;
+ *
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->dispatch(new SendInvoice(42));   // nobody registered a handler
+ *
+ * $result = $queue->processNext();   // a failing job is reported here, not thrown
+ *
+ * assert($result !== null && !$result->success);
+ * assert($result->exception instanceof HandlerNotFoundException && !$result->handlerSucceeded);
+ * ```
  *
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/PollingConsumer.html
  *

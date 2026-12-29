@@ -7,6 +7,7 @@ namespace KaririCode\Queue\Tests\Unit\ValueObject;
 use KaririCode\Queue\Exception\InvalidConfigurationException;
 use KaririCode\Queue\ValueObject\InboxKey;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -14,6 +15,7 @@ use PHPUnit\Framework\TestCase;
 final class InboxKeyTest extends TestCase
 {
     #[Test]
+    #[Group('fail-closed')]
     public function theTenantIsPartOfTheIdentityAndCannotBeBlank(): void
     {
         $key = new InboxKey('shop', 'orders', 'ship', 'box42');

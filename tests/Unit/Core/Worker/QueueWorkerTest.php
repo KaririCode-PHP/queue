@@ -18,6 +18,7 @@ use KaririCode\Queue\ValueObject\DispatchOptions;
 use KaririCode\Queue\ValueObject\QueueConfiguration;
 use KaririCode\Queue\ValueObject\QueueTelemetry;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -87,6 +88,7 @@ final class QueueWorkerTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aWorkerOverItsMemoryLimitStopsAfterTheJobInHand(): void
     {
         [$driver, $manager, $handler] = $this->setUpQueue(jobs: 3);

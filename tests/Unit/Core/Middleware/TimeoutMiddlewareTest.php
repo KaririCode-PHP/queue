@@ -13,6 +13,7 @@ use KaririCode\Queue\Core\Middleware\TimeoutMiddleware;
 use KaririCode\Queue\Tests\Fixture\ReadsMetrics;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RequiresFunction;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -24,6 +25,7 @@ final class TimeoutMiddlewareTest extends TestCase
 
     #[RequiresFunction('pcntl_alarm')]
     #[Test]
+    #[Group('fail-closed')]
     public function hardTimeoutInterruptsARunningJob(): void
     {
         $middleware = new TimeoutMiddleware();

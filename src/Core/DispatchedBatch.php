@@ -17,8 +17,26 @@ namespace KaririCode\Queue\Core;
  *
  * Example:
  *
- *     $batch = $queue->dispatchBatch($jobs);
- *     $progress = $queue->batch($batch->id, $batch->queue);
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
+ *
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $batch = $queue->dispatchBatch(
+ *     [new SendInvoice(42), new SendInvoice(43)],
+ *     new DispatchOptions(queue: 'billing'),
+ * );
+ *
+ * assert($batch->queue === 'billing' && count($batch->envelopes) === 2);
+ * assert($queue->batch($batch->id, $batch->queue)?->total === 2);
+ * ```
  *
  * References: ADR-014 (Inspection and Batch Progress in the Driver).
  *

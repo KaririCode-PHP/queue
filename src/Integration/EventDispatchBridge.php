@@ -31,12 +31,29 @@ use Psr\EventDispatcher\EventDispatcherInterface;
  *
  * Example:
  *
- *     use KaririCode\Queue\Integration\EventDispatchBridge;
- *     use KaririCode\Queue\Provider\QueueServiceProvider;
- *     use KaririCode\Queue\ValueObject\QueueTelemetry;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Event\JobDispatched;
+ * use KaririCode\Queue\Integration\EventDispatchBridge;
+ * use KaririCode\Queue\Provider\QueueServiceProvider;
+ * use KaririCode\Queue\ValueObject\QueueTelemetry;
+ * use Psr\EventDispatcher\EventDispatcherInterface;
  *
- *     $events = new EventDispatchBridge($psr14Dispatcher);
- *     $queue = QueueServiceProvider::create(driver: $driver, telemetry: new QueueTelemetry(events: $events));
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $dispatcher = new class implements EventDispatcherInterface {
+ *     public array $events = [];
+ *     public function dispatch(object $event): object { return $this->events[] = $event; }
+ * };
+ * $telemetry = new QueueTelemetry(events: new EventDispatchBridge($dispatcher));
+ * $queue = QueueServiceProvider::create(telemetry: $telemetry);
+ * $queue->dispatch(new SendInvoice(42));
+ *
+ * assert($dispatcher->events[0] instanceof JobDispatched);
+ * ```
  *
  * @see https://www.php-fig.org/psr/psr-14/
  *

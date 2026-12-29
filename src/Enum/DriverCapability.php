@@ -21,11 +21,15 @@ namespace KaririCode\Queue\Enum;
  *
  * Example:
  *
- *     use KaririCode\Queue\Enum\DriverCapability;
+ * ```php
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Enum\DriverCapability;
  *
- *     if (!$driver->supports(DriverCapability::DelayedDispatch)) {
- *         throw new \LogicException('reminders need a driver with delays');
- *     }
+ * $driver = new MemoryDriver();
+ *
+ * assert($driver->supports(DriverCapability::DelayedDispatch));
+ * assert(!$driver->supports(DriverCapability::BlockingPop));   // pop() ignores its timeout
+ * ```
  *
  * References: ADR-009 (At-Least-Once Delivery in RedisDriver); ADR-014
  * (Inspection and Batch Progress in the Driver).

@@ -15,6 +15,7 @@ use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
 use KaririCode\Queue\Enum\DriverCapability;
 use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Exception\AcknowledgeFailedException;
+use KaririCode\Queue\Exception\DecodeFailedException;
 use KaririCode\Queue\Exception\DriverFailureException;
 use KaririCode\Queue\Exception\InvalidConfigurationException;
 use KaririCode\Queue\Exception\MalformedPayloadException;
@@ -66,7 +67,8 @@ use Psr\Clock\ClockInterface;
  * leaseSeconds must exceed the longest job runtime — keep it above the
  * TimeoutMiddleware limit, or a job still running is redelivered to
  * another worker. Redis TIME governs priority, delay and lease deadlines.
- * Each delivery has an opaque receipt. Drain pre-upgrade workers before rollout.
+ * Each delivery has an opaque receipt. Workers older than 6.2.0 know none: stop
+ * them before the first newer one starts.
  *
  * Not supported: blocking pop (a Lua script cannot block), so workers
  * poll with adaptive backoff.
@@ -93,15 +95,31 @@ use Psr\Clock\ClockInterface;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\Driver\RedisDriver;
- *     use KaririCode\Queue\Core\Driver\RedisDriverOptions;
- *     use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
- *     use KaririCode\Queue\Core\Serializer\SignedJobSerializer;
+ * ```php
+ * // illustrative: needs ext-redis and a running Redis server
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\RedisDriver;
+ * use KaririCode\Queue\Core\Driver\RedisDriverOptions;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
+ * use KaririCode\Queue\Core\Serializer\SignedJobSerializer;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
  *
- *     $redis = new \Redis();
- *     $redis->connect('127.0.0.1');
- *     $serializer = new SignedJobSerializer(new JsonJobSerializer([SendInvoice::class]), $signingKey);
- *     $driver = new RedisDriver($redis, $serializer, new RedisDriverOptions(prefix: 'app:', leaseSeconds: 300));
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $redis = new \Redis();
+ * $redis->connect('127.0.0.1');
+ * $serializer = new SignedJobSerializer(
+ *     new JsonJobSerializer([SendInvoice::class]),
+ *     getenv('QUEUE_KEY'),
+ * );
+ * $options = new RedisDriverOptions(prefix: 'shop:', leaseSeconds: 300);
+ * $queue = new JobQueue(new RedisDriver($redis, $serializer, $options));
+ * $queue->dispatch(new SendInvoice(42), new DispatchOptions(queue: 'billing'));
+ * ```
  *
  * @see https://redis.io/docs/latest/develop/interact/programmability/eval-intro/
  *
@@ -445,7 +463,7 @@ final class RedisDriver implements QueueDriver, LeaseHeartbeat
         [$jobId, $payload, $deliveries, $receipt] = $reservation;
 
         try {
-            $envelope = $this->serializer->deserialize($payload);
+            $envelope = $this->decode($jobId, $payload);
         } catch (MalformedPayloadException $exception) {
             $this->quarantine(queueName: $queueName, jobId: $jobId, payload: $payload, receipt: $receipt);
 
@@ -456,6 +474,14 @@ final class RedisDriver implements QueueDriver, LeaseHeartbeat
             $this->deadlines[$envelope->id] = $started + $this->intervalNs();
         }
         return $this->accountForCrashedDeliveries(queueName: $queueName, envelope: $envelope->withLeaseReceipt($receipt), deliveries: $deliveries);
+    }
+
+    /** The job of a record. One that names another identifier could never be settled: its acknowledgement would go there. */
+    private function decode(string $jobId, string $payload): JobEnvelope
+    {
+        $envelope = $this->serializer->deserialize($payload);
+
+        return $envelope->id->value === $jobId ? $envelope : throw DecodeFailedException::ofAnotherRecord();
     }
 
     #[\Override]

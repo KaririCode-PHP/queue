@@ -26,28 +26,29 @@ namespace KaririCode\Queue\Contract;
  *
  * Example:
  *
- *     final class TracePropagator implements ContextPropagator
- *     {
- *         public function __construct(
- *             private ContextStorage $context,
- *             private W3CTraceContext $w3c = new W3CTraceContext(),
- *         ) {}
+ * ```php
+ * use KaririCode\Queue\Contract\ContextPropagator;
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\ValueObject\QueueTelemetry;
  *
- *         public function capture(): array
- *         {
- *             $current = $this->context->find(SpanContext::class);
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
  *
- *             return $current === null ? [] : $this->w3c->inject($current);
- *         }
+ * $propagator = new class implements ContextPropagator {
+ *     public array $restored = [];
+ *     public function capture(): array { return ['correlation_id' => 'order-881']; }
+ *     public function restore(array $headers): void { $this->restored = $headers; }
+ * };
+ * $queue = new JobQueue(new MemoryDriver(), telemetry: new QueueTelemetry(propagator: $propagator));
+ * $queue->dispatch(new SendInvoice(42));
+ * $queue->processNext();   // restore() runs before the job, handler or not
  *
- *         public function restore(array $headers): void
- *         {
- *             $parent = $this->w3c->extract($headers);
- *             if ($parent !== null) {
- *                 $this->context->store($parent);
- *             }
- *         }
- *     }
+ * assert($propagator->restored === ['correlation_id' => 'order-881']);
+ * ```
  *
  * References: ADR-016 (Context Propagation Through the Envelope).
  *

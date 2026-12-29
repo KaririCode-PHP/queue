@@ -31,19 +31,38 @@ use KaririCode\Queue\Core\JobEnvelope;
  *
  * Example:
  *
- *     use KaririCode\Queue\Contract\JobMiddleware;
- *     use KaririCode\Queue\Core\JobEnvelope;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Contract\JobHandler;
+ * use KaririCode\Queue\Contract\JobMiddleware;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobQueue;
  *
- *     final class TenantMiddleware implements JobMiddleware
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $trace = new class implements JobMiddleware {
+ *     public array $steps = [];
+ *     public function process(JobEnvelope $envelope, callable $next): void
  *     {
- *         public function process(JobEnvelope $envelope, callable $next): void
- *         {
- *             // set up per-job context, then run the rest of the pipeline and the job
- *             $next($envelope);
- *         }
+ *         $this->steps[] = 'before';
+ *         $next($envelope);   // the rest of the pipeline, then the handler
+ *         $this->steps[] = 'after';
  *     }
+ * };
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->addMiddleware($trace);
+ * $queue->registerHandler(SendInvoice::class, new class implements JobHandler {
+ *     public function handle(Job $job, JobEnvelope $envelope): void {}
+ * });
+ * $queue->dispatch(new SendInvoice(42));
+ * $queue->processNext();
  *
- *     $queue->addMiddleware(new TenantMiddleware());
+ * assert($trace->steps === ['before', 'after']);
+ * ```
  *
  * @see https://en.wikipedia.org/wiki/Chain-of-responsibility_pattern
  *

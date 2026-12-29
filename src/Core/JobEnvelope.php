@@ -9,7 +9,7 @@ use KaririCode\Queue\Enum\JobPriority;
 use KaririCode\Queue\Enum\JobStatus;
 
 /**
- * Immutable envelope wrapping a Job with dispatch metadata.
+ * One dispatched job with what the queue must know to run it: identity, priority, attempts, delay and context.
  *
  * The envelope travels through the entire lifecycle: dispatch →
  * serialize → driver → deserialize → middleware → handler.
@@ -35,12 +35,23 @@ use KaririCode\Queue\Enum\JobStatus;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\JobEnvelope;
- *     use KaririCode\Queue\Core\JobIdentifier;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobIdentifier;
  *
- *     $now = $clock->now();
- *     $envelope = new JobEnvelope(job: new SendInvoice(42), id: JobIdentifier::at($now), createdAt: $now, maxRetries: 5);
- *     $next = $envelope->withAttemptIncremented(); // a new envelope; $envelope is unchanged
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $now = new DateTimeImmutable('2026-03-01 12:00:00');
+ * $envelope = new JobEnvelope(new SendInvoice(42), JobIdentifier::at($now), $now, maxRetries: 5);
+ * $next = $envelope->withAttemptIncremented()->withStamp('tenant', 'shop');
+ *
+ * assert($envelope->attempts === 0 && $next->attempts === 1);   // the original is unchanged
+ * assert($next->stamp('tenant') === 'shop' && !$envelope->hasStamp('tenant'));
+ * ```
  *
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/EnvelopeWrapper.html
  *

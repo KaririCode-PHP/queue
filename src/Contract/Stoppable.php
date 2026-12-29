@@ -13,7 +13,9 @@ namespace KaririCode\Queue\Contract;
  * concrete worker classes.
  *
  * Contract: stop() is idempotent and never interrupts a job that is
- * already running — the worker finishes it, then stops fetching.
+ * already running — the worker finishes it, then stops fetching. A request
+ * ends one run: the run in progress or, when there is none, the next one,
+ * which takes no job. The worker can run again after that.
  *
  * Preconditions: stop() may be called at any time — from a signal handler, a
  * job or another worker — and is idempotent.
@@ -24,11 +26,34 @@ namespace KaririCode\Queue\Contract;
  * Side effects: stop() asks the worker to stop; the job in progress finishes
  * first.
  *
- * References: ADR-003 (Optional Ecosystem Bridges via suggest).
+ * References: ADR-003 (Optional Ecosystem Bridges via suggest); ADR-006
+ * (Worker Resilience to Driver Faults).
  *
  * Example:
  *
- *     $worker->stop(); // the job in progress finishes, then run() returns
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Contract\JobHandler;
+ * use KaririCode\Queue\Contract\Stoppable;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Core\Worker\QueueWorker;
+ *
+ * final readonly class SendInvoice implements Job {}
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $worker = new QueueWorker($queue);
+ * $queue->registerHandler(SendInvoice::class, new class ($worker) implements JobHandler {
+ *     public function __construct(private Stoppable $worker) {}
+ *     public function handle(Job $job, JobEnvelope $envelope): void { $this->worker->stop(); }
+ * });
+ * $queue->dispatch(new SendInvoice());
+ * $queue->dispatch(new SendInvoice());
+ * $worker->run();   // returns after the job that asked for the stop
+ *
+ * assert($worker->processedCount === 1 && $queue->status()->pending === 1);
+ * ```
  *
  * @see https://www.php.net/manual/en/function.pcntl-signal.php
  *

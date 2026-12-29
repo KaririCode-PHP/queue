@@ -28,13 +28,29 @@ use KaririCode\Queue\ValueObject\DispatchOptions;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\JobEnvelope;
- *     use KaririCode\Queue\Integration\PromiseDispatcher;
+ * ```php
+ * use KaririCode\EventLoop\LoopFactory;
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Integration\PromiseDispatcher;
  *
- *     $dispatcher = new PromiseDispatcher($queue, $loop);
- *     $dispatcher->dispatch(new SendInvoice(42))
- *         ->then(static fn (JobEnvelope $envelope) => $logger->info('queued', ['id' => $envelope->id->value]))
- *         ->catch(static fn (\Throwable $error) => $logger->error('not queued', ['exception' => $error]));
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $loop = LoopFactory::create();
+ * $dispatcher = new PromiseDispatcher(new JobQueue(new MemoryDriver()), $loop);
+ *
+ * $queued = null;
+ * $dispatcher->dispatch(new SendInvoice(42))
+ *     ->then(function (JobEnvelope $envelope) use (&$queued): void { $queued = $envelope; });
+ * $loop->run();
+ *
+ * assert($queued?->job->invoiceId === 42);
+ * ```
  *
  * For job completion tracking, use the PSR-14 event bridge
  * (EventDispatchBridge) which emits JobProcessed/JobFailed events.

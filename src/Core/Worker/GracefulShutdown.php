@@ -30,12 +30,21 @@ use KaririCode\AsyncPrimitives\Core\Process\SignalHandler;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\Worker\GracefulShutdown;
+ * ```php
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Core\Worker\GracefulShutdown;
+ * use KaririCode\Queue\Core\Worker\QueueWorker;
  *
- *     $shutdown = new GracefulShutdown();
- *     $shutdown->onShutdown(static fn () => $worker->stop()); // SIGTERM, SIGINT or SIGQUIT
- *     $shutdown->register();
- *     $worker->run();
+ * $worker = new QueueWorker(new JobQueue(new MemoryDriver()));
+ * $shutdown = new GracefulShutdown();
+ * $shutdown->onShutdown(static fn () => $worker->stop());
+ * $shutdown->register();   // SIGTERM, SIGINT and SIGQUIT
+ *
+ * posix_kill(getmypid(), SIGTERM);   // what a process manager sends on deploy
+ *
+ * assert($shutdown->wasSignaled());
+ * ```
  *
  * @see https://www.php.net/manual/en/function.pcntl-signal.php
  *

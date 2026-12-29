@@ -27,11 +27,25 @@ use KaririCode\Queue\Exception\MalformedPayloadException;
  *
  * Example:
  *
- *     $batch = $queue->dispatchBatch($jobs);
- *     $progress = $queue->batch($batch->id, $batch->queue);
- *     if ($progress?->finished) {
- *         printf("%d done, %d failed\n", $progress->completed, $progress->failed);
- *     }
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ *
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $batch = $queue->dispatchBatch([new SendInvoice(42), new SendInvoice(43)]);
+ * $queue->processNext();   // no handler is registered: this job is dead-lettered
+ *
+ * $progress = $queue->batch($batch->id, $batch->queue);
+ *
+ * assert($progress !== null && $progress->total === 2);
+ * assert($progress->failed === 1 && $progress->pending === 1 && !$progress->finished);
+ * ```
  *
  * References: ADR-014 (Inspection and Batch Progress in the Driver).
  *

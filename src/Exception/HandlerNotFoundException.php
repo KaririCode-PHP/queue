@@ -31,7 +31,26 @@ use KaririCode\Exception\ConfigurationException;
  *
  * Example:
  *
- *     $queue->processEnvelope('mail', $envelope);   // no handler for App\SendMail: HandlerNotFoundException QU_4020
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Exception\HandlerNotFoundException;
+ *
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->dispatch(new SendInvoice(42));
+ *
+ * // processNext() and processEnvelope() do not throw it: the result carries it
+ * $refused = $queue->processNext()?->exception;
+ *
+ * assert($refused instanceof HandlerNotFoundException);
+ * assert($refused->jobClass === SendInvoice::class);
+ * ```
  *
  * References: ADR-008 (failure classification); KaririCode Specification
  * 4.8.1 §8.4; ADR-012, ADR-019.

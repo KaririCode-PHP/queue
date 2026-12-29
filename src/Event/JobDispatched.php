@@ -16,12 +16,33 @@ namespace KaririCode\Queue\Event;
  *
  * Example:
  *
- *     use KaririCode\Queue\Event\JobDispatched;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Event\JobDispatched;
+ * use KaririCode\Queue\Integration\EventDispatchBridge;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
+ * use KaririCode\Queue\ValueObject\QueueTelemetry;
+ * use Psr\EventDispatcher\EventDispatcherInterface;
  *
- *     // A PSR-14 listener, reached through EventDispatchBridge
- *     $listener = static function (JobDispatched $event) use ($logger): void {
- *         $logger->info('job queued', ['job' => $event->jobId, 'class' => $event->jobClass, 'queue' => $event->queueName]);
- *     };
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $dispatcher = new class implements EventDispatcherInterface {
+ *     public array $events = [];
+ *     public function dispatch(object $event): object { return $this->events[] = $event; }
+ * };
+ * $telemetry = new QueueTelemetry(events: new EventDispatchBridge($dispatcher));
+ * $queue = new JobQueue(new MemoryDriver(), telemetry: $telemetry);
+ * $queue->dispatch(new SendInvoice(42), new DispatchOptions(queue: 'billing'));
+ *
+ * $event = $dispatcher->events[0];
+ * assert($event instanceof JobDispatched);
+ * assert($event->queueName === 'billing' && $event->jobClass === SendInvoice::class);
+ * ```
  *
  * References: ADR-003 (Optional Ecosystem Bridges via suggest).
  *

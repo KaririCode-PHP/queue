@@ -210,35 +210,62 @@ final class ExceptionShapeTest extends TestCase
         $found = [];
 
         foreach (self::types() as $type) {
-            foreach ($type->getMethods() as $method) {
-                if ($method->getDeclaringClass()->getName() !== $type->getName()) {
-                    continue;
-                }
-
-                $returns = (string) $method->getReturnType();
-                $contradicts = match (true) {
-                    preg_match(self::QUESTION, $method->getName()) === 1 => !in_array($returns, ['bool', '?bool'], true),
-                    preg_match('/^(?:get|to|as)[A-Z]/', $method->getName()) === 1 => in_array($returns, ['', 'void', 'never'], true),
-                    preg_match('/^set[A-Z]/', $method->getName()) === 1 => !in_array($returns, ['void', 'self', 'static', $type->getName()], true),
-                    default => false,
-                };
-
-                if ($contradicts) {
-                    $found[] = $type->getName() . '::' . $method->getName();
-                }
-            }
-
-            foreach ($type->getProperties() as $property) {
-                if ($property->getDeclaringClass()->getName() === $type->getName()
-                    && preg_match(self::QUESTION, $property->getName()) === 1
-                    && !in_array((string) $property->getType(), ['bool', '?bool'], true)) {
-                    $found[] = $type->getName() . '::$' . $property->getName();
-                }
-            }
+            array_push($found, ...self::contradictingMethods($type));
+            array_push($found, ...self::contradictingProperties($type));
         }
 
         $known = [...array_keys(self::IMPOSED_NAMES), ...self::CONTRADICTING_NAMES];
         self::assertSame(self::sorted($known), self::sorted($found));
+    }
+
+    /**
+     * @param ReflectionClass<object> $type
+     *
+     * @return list<string>
+     */
+    private static function contradictingMethods(ReflectionClass $type): array
+    {
+        $found = [];
+
+        foreach ($type->getMethods() as $method) {
+            if ($method->getDeclaringClass()->getName() !== $type->getName()) {
+                continue;
+            }
+
+            $returns = (string) $method->getReturnType();
+            $contradicts = match (true) {
+                preg_match(self::QUESTION, $method->getName()) === 1 => !in_array($returns, ['bool', '?bool'], true),
+                preg_match('/^(?:get|to|as)[A-Z]/', $method->getName()) === 1 => in_array($returns, ['', 'void', 'never'], true),
+                preg_match('/^set[A-Z]/', $method->getName()) === 1 => !in_array($returns, ['void', 'self', 'static', $type->getName()], true),
+                default => false,
+            };
+
+            if ($contradicts) {
+                $found[] = $type->getName() . '::' . $method->getName();
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * @param ReflectionClass<object> $type
+     *
+     * @return list<string>
+     */
+    private static function contradictingProperties(ReflectionClass $type): array
+    {
+        $found = [];
+
+        foreach ($type->getProperties() as $property) {
+            if ($property->getDeclaringClass()->getName() === $type->getName()
+                && preg_match(self::QUESTION, $property->getName()) === 1
+                && !in_array((string) $property->getType(), ['bool', '?bool'], true)) {
+                $found[] = $type->getName() . '::$' . $property->getName();
+            }
+        }
+
+        return $found;
     }
 
     /**

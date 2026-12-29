@@ -30,7 +30,40 @@ use KaririCode\Exception\ConfigurationException;
  *
  * Example:
  *
- *     Fiber::suspend();   // inside a job, under FiberQueueWorker: WorkerMisuseException QU_4033
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Contract\JobHandler;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Core\Worker\FiberQueueWorker;
+ * use KaririCode\Queue\Exception\PermanentFailureException;
+ * use KaririCode\Queue\Exception\WorkerMisuseException;
+ *
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $seen = new ArrayObject();
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->registerHandler(SendInvoice::class, new class ($seen) implements JobHandler {
+ *     public function __construct(private ArrayObject $seen) {}
+ *     public function handle(Job $job, JobEnvelope $envelope): void
+ *     {
+ *         try {
+ *             Fiber::suspend();   // not JobFibers::cooperate(): nothing would resume it
+ *         } catch (PermanentFailureException $e) {
+ *             $this->seen[] = $e->getPrevious();
+ *             throw $e;
+ *         }
+ *     }
+ * });
+ * $queue->dispatch(new SendInvoice(42));
+ * (new FiberQueueWorker($queue))->run(maxJobs: 1);
+ *
+ * assert($seen[0] instanceof WorkerMisuseException);
+ * ```
  *
  * References: ADR-005 (fiber-native workers); KaririCode Specification
  * 4.8.1 §8.4; ADR-012, ADR-019.

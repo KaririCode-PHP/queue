@@ -22,14 +22,17 @@ use Psr\Clock\ClockInterface;
  * trace, so the retry of the same job runs normally. A duplicate that
  * arrives while the original is still running (FiberQueueWorker) is also
  * skipped. Skipped jobs are acknowledged without running the handler and
- * counted as queue.job.deduplicated.
+ * counted as queue.job.deduplicated. One exception: when the lease of a
+ * running job expires and the same job is delivered again, JobQueue pushes
+ * the skipped delivery back, so a failure of the first run loses nothing.
  *
  * Scope: memory of a single worker process. Deduplication across several
  * worker processes needs a shared store and is not provided here.
  *
  * Preconditions: the key is the envelope's 'dedup_key' stamp, or its id when
  * there is none; $ttlSeconds is in seconds, and memory holds one entry per
- * successful key until its TTL passes.
+ * successful key until its TTL passes. Add an instance to one JobQueue: a
+ * second one cannot see that the first still runs the job.
  *
  * Thread-safety: the keys live in this process only: a duplicate delivered
  * to another worker process is not detected — rely on idempotent handlers or
@@ -39,14 +42,34 @@ use Psr\Clock\ClockInterface;
  * their TTL passes, and counts skipped duplicates in its metrics.
  *
  * References: ADR-004 (Middleware Pipeline over Stamp and Trait Patterns);
- * ADR-013 (The Driver Owns the Clock).
+ * ADR-009 (At-Least-Once Delivery in RedisDriver); ADR-013 (The Driver Owns
+ * the Clock).
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\Middleware\DeduplicationMiddleware;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobIdentifier;
+ * use KaririCode\Queue\Core\Middleware\DeduplicationMiddleware;
  *
- *     // A job that already succeeded is skipped when it is delivered again within the hour
- *     $queue->addMiddleware(new DeduplicationMiddleware(ttlSeconds: 3600.0));
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $now = new DateTimeImmutable('2026-03-01 12:00:00');
+ * $envelope = new JobEnvelope(new SendInvoice(42), JobIdentifier::at($now), $now);
+ * $payment = $envelope->withStamp('dedup_key', 'invoice-42');
+ *
+ * $middleware = new DeduplicationMiddleware(ttlSeconds: 3600.0);
+ * $runs = 0;
+ * $handler = function (JobEnvelope $envelope) use (&$runs): void { ++$runs; };
+ * $middleware->process($payment, $handler);
+ * $middleware->process($payment, $handler);   // delivered again within the hour: skipped
+ *
+ * assert($runs === 1);
+ * ```
  *
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/IdempotentReceiver.html
  *

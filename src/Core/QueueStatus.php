@@ -19,8 +19,24 @@ namespace KaririCode\Queue\Core;
  *
  * Example:
  *
- *     $status = $queue->status('billing');
- *     printf("%s: %d pending, %d failed at %s\n", $status->name, $status->pending, $status->failed, $status->capturedAt->format(DATE_ATOM));
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
+ *
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->dispatch(new SendInvoice(42), new DispatchOptions(queue: 'billing'));
+ *
+ * $status = $queue->status('billing');
+ *
+ * assert($status->pending === 1 && $status->total === 1 && !$status->isEmpty());
+ * ```
  *
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/MessageStore.html
  *

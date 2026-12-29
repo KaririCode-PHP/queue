@@ -21,6 +21,7 @@ use KaririCode\Queue\Tests\Unit\Core\Driver\QueueInspectorContractTestCase;
 use KaririCode\Queue\ValueObject\DispatchOptions;
 use Pdo\Pgsql;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 
 #[CoversClass(PostgresDriver::class)]
@@ -89,6 +90,7 @@ final class PostgresDriverTest extends QueueInspectorContractTestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function everyMutationRejectsAStaleDelivery(): void
     {
         $driver = new PostgresDriver($this->db);
@@ -144,6 +146,7 @@ final class PostgresDriverTest extends QueueInspectorContractTestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function exhaustedCrashBudgetEndsInDeadLetters(): void
     {
         $driver = new PostgresDriver($this->db);
@@ -230,6 +233,7 @@ final class PostgresDriverTest extends QueueInspectorContractTestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function corruptPayloadIsQuarantinedAndCountedOnce(): void
     {
         $driver = new PostgresDriver($this->db);
@@ -518,6 +522,7 @@ final class PostgresDriverTest extends QueueInspectorContractTestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aSubstitutedPayloadIsQuarantinedBeforeDelivery(): void
     {
         $driver = new PostgresDriver($this->db);
@@ -554,6 +559,7 @@ final class PostgresDriverTest extends QueueInspectorContractTestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function malformedBatchMetadataCannotReachAHandler(): void
     {
         $driver = new PostgresDriver($this->db);

@@ -27,7 +27,25 @@ namespace KaririCode\Queue\Exception;
  *
  * Example:
  *
- *     try { $queue->processEnvelope('mail', $envelope); } catch (UnprocessableJobException $e) { $deadLetters->add($envelope); }
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Exception\UnprocessableJobException;
+ *
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->dispatch(new SendInvoice(42));   // no handler for this class
+ *
+ * $result = $queue->processNext();   // the failure comes back in the result, it is not thrown
+ *
+ * assert($result?->exception instanceof UnprocessableJobException);
+ * assert($queue->status()->failed === 1);   // dead-lettered without a retry
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4; ADR-005, ADR-008; ADR-012,
  * ADR-019.

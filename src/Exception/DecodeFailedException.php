@@ -33,7 +33,20 @@ use Throwable;
  *
  * Example:
  *
- *     $serializer->deserialize('not json');   // DecodeFailedException QU_4041
+ * ```php
+ * use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
+ * use KaririCode\Queue\Exception\DecodeFailedException;
+ * use KaririCode\Queue\Exception\QuCode;
+ *
+ * try {
+ *     (new JsonJobSerializer())->deserialize('not json');
+ * } catch (DecodeFailedException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->errorCode === QuCode::DecodeFailed);
+ * ```
  *
  * References: ADR-010 (payload integrity); KaririCode Specification 4.8.1
  * §8.4; ADR-012, ADR-019.
@@ -112,6 +125,11 @@ final class DecodeFailedException extends RuntimeException implements MalformedP
     public static function jobNotAllowed(): self
     {
         return new self('The job data does not hold an allowed job of the class the payload names.');
+    }
+
+    public static function ofAnotherRecord(): self
+    {
+        return new self('The payload names another job or batch than the record that holds it.');
     }
 
     public static function envelopeNotAllowed(): self

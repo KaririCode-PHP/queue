@@ -26,9 +26,22 @@ use KaririCode\Queue\Exception\InvalidConfigurationException;
  *
  * Example:
  *
- *     use KaririCode\Queue\ValueObject\QueueConfiguration;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\ValueObject\QueueConfiguration;
  *
- *     $config = new QueueConfiguration(name: 'billing', defaultMaxRetries: 5, jobTimeoutSeconds: 30.0, workerConcurrency: 8);
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $config = new QueueConfiguration(name: 'billing', defaultMaxRetries: 5);
+ * $envelope = (new JobQueue(new MemoryDriver(), $config))->dispatch(new SendInvoice(42));
+ *
+ * assert($envelope->queueName === 'billing' && $envelope->maxRetries === 5);
+ * ```
  *
  * @see https://refactoring.guru/introduce-parameter-object
  *

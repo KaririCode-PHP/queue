@@ -21,11 +21,13 @@ namespace KaririCode\Queue\Enum;
  *
  * Example:
  *
- *     use KaririCode\Queue\Enum\JobStatus;
+ * ```php
+ * use KaririCode\Queue\Enum\JobStatus;
  *
- *     foreach ($queue->driver->failed('billing') as $deadLetter) {
- *         assert($deadLetter->status === JobStatus::DeadLetter);
- *     }
+ * assert(JobStatus::Failed->allowsRetry() && !JobStatus::Failed->isTerminal());
+ * assert(JobStatus::DeadLetter->isTerminal() && !JobStatus::DeadLetter->allowsRetry());
+ * assert(JobStatus::from('dead_letter') === JobStatus::DeadLetter);
+ * ```
  *
  * References: ADR-008 (Failure Classification and Timeout Semantics).
  *

@@ -22,6 +22,7 @@ use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\UnencodableJob;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -93,6 +94,7 @@ final class SerializerTest extends TestCase
 
     #[DataProvider('malformedJson')]
     #[Test]
+    #[Group('fail-closed')]
     public function malformedJsonPayloadsRaiseMalformedPayloadException(string $payload): void
     {
         $this->expectException(MalformedPayloadException::class);
@@ -100,6 +102,7 @@ final class SerializerTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function corruptNativePayloadRaisesMalformedPayloadExceptionWithoutWarnings(): void
     {
         $this->expectException(MalformedPayloadException::class);
@@ -107,6 +110,7 @@ final class SerializerTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function allowListBlocksUndeclaredClasses(): void
     {
         $payload = (new JsonJobSerializer())->serialize($this->envelope());
@@ -116,6 +120,7 @@ final class SerializerTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function tamperedSignedPayloadIsRejectedBeforeDecoding(): void
     {
         $signed = new SignedJobSerializer(new PhpJobSerializer(), self::KEY);
@@ -128,6 +133,7 @@ final class SerializerTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function payloadSignedWithAnotherKeyIsRejected(): void
     {
         $producer = new SignedJobSerializer(new JsonJobSerializer(), str_repeat('a', 32));
@@ -138,6 +144,7 @@ final class SerializerTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function unsignedPayloadIsRejected(): void
     {
         $signed = new SignedJobSerializer(new PhpJobSerializer(), self::KEY);
@@ -181,6 +188,7 @@ final class SerializerTest extends TestCase
 
     #[DataProvider('nativePayloadsThatAreNotEnvelopes')]
     #[Test]
+    #[Group('fail-closed')]
     public function aNativePayloadMustHoldAnEnvelope(string $payload): void
     {
         $this->expectException(MalformedPayloadException::class);
@@ -231,6 +239,7 @@ final class SerializerTest extends TestCase
     /** @param array<string, mixed> $override */
     #[DataProvider('namedFieldFailures')]
     #[Test]
+    #[Group('fail-closed')]
     public function anInvalidFieldIsNamedInTheMessage(array $override, string $reason): void
     {
         $valid = json_decode((new JsonJobSerializer())->serialize($this->envelope()), true, 64, JSON_THROW_ON_ERROR);
@@ -242,6 +251,7 @@ final class SerializerTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function nestingStopsAtTheJsonDepthLimit(): void
     {
         $serializer = new JsonJobSerializer();
@@ -263,6 +273,7 @@ final class SerializerTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aSignatureWithNothingAfterItIsRefused(): void
     {
         $this->expectException(MalformedPayloadException::class);
@@ -297,11 +308,128 @@ final class SerializerTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function shortSigningKeysAreRefused(): void
     {
         $this->expectException(SerializerMisuseException::class);
         $this->expectExceptionCode(4043);
         new SignedJobSerializer(new JsonJobSerializer(), 'too-short');
+    }
+
+    #[Group('fail-closed')]
+    #[Test]
+    public function aRefusedKeyStaysOutOfTheStackTrace(): void
+    {
+        $previous = ini_set('zend.exception_ignore_args', '0');
+
+        try {
+            new SignedJobSerializer(new JsonJobSerializer(), 'too-short');
+            self::fail('the key holds fewer than 32 bytes');
+        } catch (SerializerMisuseException $refused) {
+            $trace = print_r(array_column($refused->getTrace(), 'args'), true);
+            self::assertStringContainsString(\SensitiveParameterValue::class, $trace);
+            self::assertStringNotContainsString('too-short', $trace . $refused);
+        } finally {
+            ini_set('zend.exception_ignore_args', (string) $previous);
+        }
+    }
+
+    #[Group('fail-closed')]
+    #[Test]
+    public function thePhpAllowListBlocksUndeclaredClasses(): void
+    {
+        $payload = (new PhpJobSerializer())->serialize($this->envelope());
+
+        $this->expectException(MalformedPayloadException::class);
+        $this->expectExceptionCode(4041);
+        (new PhpJobSerializer([\stdClass::class]))->deserialize($payload);
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function objectsThatDoNotFitTheirClass(): iterable
+    {
+        yield 'a property of another type' => [str_replace('s:5:"hello"', 'i:12345', serialize(new SampleJob('hello')))];
+        yield 'a date that is not one' => ['O:17:"DateTimeImmutable":0:{}'];
+    }
+
+    #[DataProvider('objectsThatDoNotFitTheirClass')]
+    #[Group('fail-closed')]
+    #[Test]
+    public function anObjectThatDoesNotFitItsClassIsAMalformedPayload(string $bytes): void
+    {
+        try {
+            UnserializeGuard::unserialize($bytes, null);
+            self::fail('PHP cannot restore the object');
+        } catch (MalformedPayloadException $e) {
+            self::assertSame(4041, $e->getCode());
+            self::assertInstanceOf(\Error::class, $e->getPrevious(), 'what PHP raised is chained');
+        }
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function envelopesThatAreNotWhole(): iterable
+    {
+        $id = '0192f3a4-7b1c-7def-8a12-3456789abcde';
+        $envelope = new JobEnvelope(new SampleJob(), new JobIdentifier($id), new \DateTimeImmutable());
+
+        foreach (array_keys(get_object_vars($envelope)) as $field) {
+            if ($field !== 'leaseReceipt') {
+                yield "without {$field}" => [self::without($envelope, $field)];
+            }
+        }
+
+        $payload = serialize($envelope);
+        yield 'an identifier without its value' => [str_replace(serialize($envelope->id), self::without($envelope->id, 'value'), $payload)];
+        yield 'an identifier that is no UUID' => [str_replace($id, str_repeat('x', 36), $payload)];
+        yield 'an identifier in capitals' => [str_replace($id, strtoupper($id), $payload)];
+    }
+
+    #[DataProvider('envelopesThatAreNotWhole')]
+    #[Group('fail-closed')]
+    #[Test]
+    public function theNativePayloadOfAnEnvelopeThatIsNotWholeIsMalformed(string $payload): void
+    {
+        foreach ([null, [SampleJob::class]] as $allowedClasses) {
+            try {
+                (new PhpJobSerializer($allowedClasses))->deserialize($payload);
+                self::fail('an envelope that is not whole was returned');
+            } catch (DecodeFailedException $e) {
+                self::assertSame(4041, $e->getCode());
+            }
+        }
+    }
+
+    #[Test]
+    public function aNativePayloadWrittenBeforeLeaseReceiptsIsStillRead(): void
+    {
+        $envelope = $this->envelope(['tenant' => 'shop']);
+        $restored = (new PhpJobSerializer())->deserialize(self::without($envelope, 'leaseReceipt'));
+
+        self::assertEquals($envelope, $restored);
+        self::assertNull($restored->leaseReceipt);
+    }
+
+    #[Test]
+    public function aNativePayloadKeepsTheLeaseReceiptItCarries(): void
+    {
+        $serializer = new PhpJobSerializer();
+        $envelope = $this->envelope()->withLeaseReceipt('receipt');
+
+        self::assertEquals($envelope, $serializer->deserialize($serializer->serialize($envelope)));
+    }
+
+    /** What serialize() writes for the object, with one property left out. */
+    private static function without(object $object, string $property): string
+    {
+        $fields = get_object_vars($object);
+        unset($fields[$property]);
+        $body = '';
+
+        foreach ($fields as $name => $value) {
+            $body .= serialize($name) . serialize($value);
+        }
+
+        return \sprintf('O:%d:"%s":%d:{%s}', \strlen($object::class), $object::class, \count($fields), $body);
     }
 
     /** @param array<string, mixed> $stamps */

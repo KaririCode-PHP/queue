@@ -23,8 +23,31 @@ use KaririCode\Queue\Exception\SerializerMisuseException;
  *
  * Example:
  *
- *     $payload = $serializer->serialize($envelope);   // the string the driver stores
- *     $restored = $serializer->deserialize($payload); // the same envelope back
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Contract\JobSerializer;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
+ *
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * function roundTrip(JobSerializer $serializer, JobEnvelope $envelope): JobEnvelope
+ * {
+ *     $payload = $serializer->serialize($envelope);   // the string a driver stores
+ *
+ *     return $serializer->deserialize($payload);
+ * }
+ *
+ * $envelope = (new JobQueue(new MemoryDriver()))->dispatch(new SendInvoice(42));
+ * $restored = roundTrip(new JsonJobSerializer([SendInvoice::class]), $envelope);
+ *
+ * assert($restored->id->equals($envelope->id) && $restored->job->invoiceId === 42);
+ * ```
  *
  * References: ADR-010 (Payload Integrity for Serialized Jobs).
  *

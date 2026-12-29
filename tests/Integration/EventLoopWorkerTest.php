@@ -192,6 +192,25 @@ final class EventLoopWorkerTest extends TestCase
     }
 
     #[Test]
+    public function aRunThatItsLastJobStopsIsReportedOnce(): void
+    {
+        $metrics = new InMemoryMetricsCollector();
+        $loop = new LoopDriver();
+        /** @var EventLoopWorker|null $worker set below, before the loop runs the job */
+        $worker = null;
+        [, $manager] = $this->queue(jobs: 1, onHandle: static function () use (&$worker): void {
+            $worker?->stop();
+        });
+        $worker = new EventLoopWorker($loop, $manager, new QueueConfiguration(workerMinSleepMs: 1.0), new QueueTelemetry(metrics: $metrics));
+
+        $worker->start(maxJobs: 1);
+        $this->runLoop($loop);
+
+        self::assertSame(1, $worker->processedCount);
+        self::assertSame(1, $metrics->snapshot()->counters['queue.evloop_worker.stopped'] ?? null);
+    }
+
+    #[Test]
     public function failedJobsAreCountedApartFromProcessedOnes(): void
     {
         $loop = new LoopDriver();

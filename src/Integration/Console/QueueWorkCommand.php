@@ -32,8 +32,35 @@ use KaririCode\Queue\Core\Worker\QueueWorker;
  *
  * Example:
  *
- *     $console->add(new QueueWorkCommand(static fn(): QueueWorker => $worker, 'mail'));
- *     $console->run('queue:work', new ArrayInput([], ['max-jobs' => '100']), $output);   // php bin/console queue:work --max-jobs=100
+ * ```php
+ * use KaririCode\Console\Core\Application;
+ * use KaririCode\Console\Core\CommandRegistry;
+ * use KaririCode\Console\Core\Input\ArrayInput;
+ * use KaririCode\Console\Core\Output\BufferedOutput;
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Core\Worker\QueueWorker;
+ * use KaririCode\Queue\Integration\Console\QueueWorkCommand;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
+ * use KaririCode\Queue\ValueObject\QueueConfiguration;
+ *
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->dispatch(new SendInvoice(42), new DispatchOptions(queue: 'mail'));
+ * $worker = new QueueWorker($queue, new QueueConfiguration(name: 'mail'));
+ *
+ * $console = new Application(new CommandRegistry());
+ * $console->add(new QueueWorkCommand(static fn (): QueueWorker => $worker, 'mail'));
+ * $output = new BufferedOutput();
+ * $result = $console->run('queue:work', new ArrayInput([], ['max-jobs' => '1']), $output);
+ *
+ * assert($result->isSuccess() && str_contains($output->fetch(), '1 processed'));
+ * ```
  *
  * References: ADR-021; Workers (README).
  *
@@ -49,6 +76,9 @@ final class QueueWorkCommand implements Command
     public private(set) string $description = 'Run the jobs of the queue until stopped, or --max-jobs of them';
 
     private ?QueueWorker $worker = null;
+
+    /** A signal came, perhaps before the worker existed */
+    private bool $stopped = false;
 
     /**
      * @param \Closure(): QueueWorker $workers builds the worker when the command runs, so listing the commands
@@ -80,12 +110,14 @@ final class QueueWorkCommand implements Command
             return ExitCode::Failure;
         }
 
+        $this->stopped = false;
         $this->stopOnSignals();
         $output->writeln('<info>  working</info>  ' . AnsiFormatter::escape($this->queue));
 
         try {
             $worker       = ($this->workers)();
             $this->worker = $worker;
+            $this->passOnEarlySignal();
             $worker->run(maxJobs: (int) $maxJobs);
         } catch (ExceptionInterface $e) {
             // The container says which service failed, and its cause which setting.
@@ -112,8 +144,17 @@ final class QueueWorkCommand implements Command
         pcntl_signal(\SIGTERM, fn(): null => $this->stop());
     }
 
+    /** A signal that came before the worker existed: its run then takes no job. */
+    private function passOnEarlySignal(): void
+    {
+        if ($this->stopped) {
+            $this->worker?->stop();
+        }
+    }
+
     private function stop(): null
     {
+        $this->stopped = true;
         $this->worker?->stop();
 
         return null;

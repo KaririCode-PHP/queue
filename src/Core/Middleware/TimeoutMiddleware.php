@@ -48,10 +48,28 @@ use KaririCode\Queue\Core\QueueMetrics;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\Middleware\TimeoutMiddleware;
+ * ```php
+ * use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobIdentifier;
+ * use KaririCode\Queue\Core\Middleware\TimeoutMiddleware;
  *
- *     // With pcntl and outside fibers, a job still running after 30 s is interrupted; under FiberQueueWorker it is only reported late
- *     $queue->addMiddleware(new TimeoutMiddleware(timeoutSeconds: 30.0));
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $now = new DateTimeImmutable('2026-03-01 12:00:00');
+ * $envelope = new JobEnvelope(new SendInvoice(42), JobIdentifier::at($now), $now);
+ * $metrics = new InMemoryMetricsCollector();
+ * $middleware = new TimeoutMiddleware(timeoutSeconds: 0.01, metrics: $metrics);
+ *
+ * // The alarm of ext-pcntl counts whole seconds: this late job finishes and is only counted
+ * $middleware->process($envelope, fn (JobEnvelope $envelope) => usleep(20_000));
+ *
+ * assert($metrics->snapshot()->counters['queue.job.timeout_overrun'] === 1);
+ * ```
  *
  * @see https://www.php.net/manual/en/function.pcntl-alarm.php
  *

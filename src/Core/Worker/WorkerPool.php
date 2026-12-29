@@ -33,13 +33,30 @@ use KaririCode\Queue\Contract\ObservableWorker;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\Worker\WorkerPool;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Core\Worker\QueueWorker;
+ * use KaririCode\Queue\Core\Worker\WorkerPool;
  *
- *     $pool = new WorkerPool();
- *     $pool->attach($emailWorker);
- *     $pool->attach($billingWorker);
- *     $pool->registerSignalHandlers(); // SIGTERM stops every attached worker
- *     printf("%d processed, %d failed\n", $pool->totalProcessed, $pool->totalFailed);
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->dispatch(new SendInvoice(42));   // no handler: counted as failed
+ * $worker = new QueueWorker($queue);
+ *
+ * $pool = new WorkerPool();
+ * $pool->attach($worker);
+ * $worker->run(maxJobs: 1);
+ * $pool->stopAll();   // registerSignalHandlers() does this on SIGTERM
+ *
+ * assert($pool->workerCount === 1 && $pool->runningCount === 0);
+ * assert($pool->totalProcessed === 1 && $pool->totalFailed === 1);
+ * ```
  *
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/CompetingConsumers.html
  *

@@ -39,12 +39,32 @@ use KaririCode\Queue\Exception\UnprocessableJobException;
  *
  * Example:
  *
- *     use KaririCode\Queue\Core\Middleware\RetryMiddleware;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Contract\JobHandler;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobEnvelope;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Core\Middleware\RetryMiddleware;
  *
- *     // Retry everything except domain rejections, which are dead-lettered at once
- *     $queue->addMiddleware(new RetryMiddleware(
- *         static fn (\Throwable $e): bool => !$e instanceof \DomainException,
- *     ));
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $queue = new JobQueue(new MemoryDriver());
+ * $queue->addMiddleware(new RetryMiddleware(fn (Throwable $e) => !$e instanceof DomainException));
+ * $queue->registerHandler(SendInvoice::class, new class implements JobHandler {
+ *     public function handle(Job $job, JobEnvelope $envelope): void
+ *     {
+ *         throw new DomainException('invoice already cancelled');
+ *     }
+ * });
+ * $queue->dispatch(new SendInvoice(42));
+ * $queue->processNext();
+ *
+ * assert($queue->status()->failed === 1 && $queue->status()->pending === 0);   // no retry
+ * ```
  *
  * References: ADR-004 (Middleware Pipeline over Stamp and Trait Patterns);
  * ADR-012 (Exceptions, the QU Code Block 4000–4099 and the Service

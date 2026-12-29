@@ -32,7 +32,21 @@ use Throwable;
  *
  * Example:
  *
- *     $driver->acknowledge('mail', $envelope);   // Redis is down: AcknowledgeFailedException QU_4012
+ * ```php
+ * use KaririCode\Queue\Exception\AcknowledgeFailedException;
+ * use KaririCode\Queue\Exception\QuCode;
+ *
+ * // A driver throws it when its backend cannot confirm a finished job
+ * $id = '01920f3e-5a4b-7c3d-9e8f-0a1b2c3d4e5f';
+ * try {
+ *     throw AcknowledgeFailedException::forJob($id, new RuntimeException('timeout'));
+ * } catch (AcknowledgeFailedException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->jobId === $id && $refused->errorCode === QuCode::AcknowledgeFailed);
+ * ```
  *
  * References: ADR-009; KaririCode Specification 4.8.1 §8.4; ADR-012,
  * ADR-019.

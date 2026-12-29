@@ -27,7 +27,21 @@ namespace KaririCode\Queue\Exception;
  *
  * Example:
  *
- *     try { $envelope = $serializer->deserialize($payload); } catch (MalformedPayloadException $e) { $quarantine($payload); }
+ * ```php
+ * use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
+ * use KaririCode\Queue\Exception\MalformedPayloadException;
+ * use KaririCode\Queue\Exception\QuCode;
+ *
+ * $payload = '[1, 2';   // damaged in the store
+ * try {
+ *     (new JsonJobSerializer())->deserialize($payload);
+ * } catch (MalformedPayloadException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->errorCode === QuCode::DecodeFailed);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4; ADR-010, ADR-014; ADR-012,
  * ADR-019.

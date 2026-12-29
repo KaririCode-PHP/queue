@@ -32,7 +32,28 @@ use Throwable;
  *
  * Example:
  *
- *     $queue->dispatch(new JobWithAClosure(fn () => 1));   // EncodeFailedException QU_4040
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Core\Serializer\JsonJobSerializer;
+ * use KaririCode\Queue\Exception\EncodeFailedException;
+ *
+ * final readonly class Notify implements Job
+ * {
+ *     public function __construct(public Closure $callback) {}
+ * }
+ *
+ * $envelope = (new JobQueue(new MemoryDriver()))->dispatch(new Notify(fn () => 1));
+ * try {
+ *     (new JsonJobSerializer())->serialize($envelope);   // a closure
+ * } catch (EncodeFailedException $e) {
+ *     $refused = $e;
+ * }
+ *
+ * assert(isset($refused));
+ * assert($refused->jobId === $envelope->id->value);
+ * ```
  *
  * References: ADR-010 (payload integrity); KaririCode Specification 4.8.1
  * §8.4; ADR-012, ADR-019.

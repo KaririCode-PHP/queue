@@ -47,14 +47,28 @@ use Psr\Clock\ClockInterface;
  *
  * Example:
  *
- *     use KaririCode\Queue\Enum\DriverCapability;
+ * ```php
+ * use KaririCode\Queue\Contract\Job;
+ * use KaririCode\Queue\Core\Driver\MemoryDriver;
+ * use KaririCode\Queue\Core\JobQueue;
+ * use KaririCode\Queue\Enum\DriverCapability;
+ * use KaririCode\Queue\ValueObject\DispatchOptions;
  *
- *     $driver->push('billing', $envelope);
- *     $reserved = $driver->pop('billing'); // nobody else gets it until acknowledge() or fail()
- *     if ($reserved !== null) {
- *         $driver->acknowledge('billing', $reserved->id->value);
- *     }
- *     $atomicBatches = $driver->supports(DriverCapability::AtomicBatch);
+ * final readonly class SendInvoice implements Job
+ * {
+ *     public function __construct(public int $invoiceId) {}
+ * }
+ *
+ * $driver = new MemoryDriver();
+ * $envelope = (new JobQueue($driver))->dispatch(new SendInvoice(42), new DispatchOptions('billing'));
+ *
+ * $reserved = $driver->pop('billing');   // nobody else gets it until acknowledge() or fail()
+ * assert($reserved !== null && $reserved->id->equals($envelope->id));
+ * $driver->acknowledge('billing', $reserved);
+ *
+ * assert($driver->size('billing') === 0);
+ * assert($driver->supports(DriverCapability::AtomicBatch));
+ * ```
  *
  * @see https://www.enterpriseintegrationpatterns.com/patterns/messaging/GuaranteedMessaging.html
  *

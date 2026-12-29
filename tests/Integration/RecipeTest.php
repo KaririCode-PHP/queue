@@ -23,6 +23,7 @@ use PHPUnit\Framework\TestCase;
 final class RecipeTest extends TestCase
 {
     #[Test]
+    #[Group('fail-closed')]
     public function onlyAJobThatTheApplicationSignedRuns(): void
     {
         $variables = ['REDIS_HOST' => (string) (getenv('REDIS_HOST') ?: '127.0.0.1'), 'REDIS_PORT' => (string) (getenv('REDIS_PORT') ?: 6379), 'QUEUE_NAME' => 'kc_recipe_' . bin2hex(random_bytes(4)), 'QUEUE_KEY' => str_repeat('k', 32)];

@@ -16,6 +16,7 @@ use KaririCode\Queue\Tests\Fixture\SampleJob;
 use KaririCode\Queue\Tests\Fixture\ScriptedHandler;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -94,6 +95,7 @@ final class RecipeTest extends TestCase
     #[Test]
     #[DataProvider('weakKeys')]
     #[RequiresPhpExtension('redis')]
+    #[Group('fail-closed')]
     public function theQueueDoesNotWorkWithoutAKey(array $variables, string $refusal): void
     {
         $container = new ArrayContainer();

@@ -29,6 +29,13 @@ batch.
    fails validation (4024) instead of breaking the order silently.
 3. `JobIdentifier::at()` stays as it was, for envelopes built by hand; it sorts by millisecond only.
 
+## Amendment — 2026-12-28: a line break after a UUID (6.4.0)
+
+`JobIdentifier` accepted a UUID with a line break after it, since `$` in a pattern also matches
+before a final line break, and the store and the log lines received a value that is no UUID. It is
+refused with `InvalidIdentifierException` (4024). Within 6.x this is an exception to Specification
+4.11.0 §32.3.
+
 ## Consequences
 
 - The jobs of one priority from one `JobQueue` run in dispatch order, batches included, even within

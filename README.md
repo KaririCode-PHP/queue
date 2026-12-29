@@ -411,7 +411,7 @@ Middleware wraps the handler; the first one added is the outermost.
 |---|---|
 | `TimeoutMiddleware` | With ext-pcntl, outside a fiber, interrupts a job after its limit (one-second resolution); elsewhere counts the overrun without failing the job |
 | `RetryMiddleware` | Classifies failures: with your predicate, or by category. `Runtime` and its subfamilies are retried, and so are exceptions from outside the contract; an `\Error`, a `\LogicException` and the other families are not |
-| `DeduplicationMiddleware` | Skips a job whose id, or `dedup_key` stamp, succeeded within a TTL or is running, in one process. If the lease of the running job expires, its redelivery goes back to the queue |
+| `DeduplicationMiddleware` | Skips a job whose id, or `dedup_key` stamp, succeeded within a TTL or is running, in one process. If the lease of the running job expires, its redelivery goes back to the queue. Give each `JobQueue` its own instance |
 | `LoggingMiddleware` | Start, completion and failure lines through your logger callable |
 
 ```php
@@ -493,9 +493,13 @@ process manager. `WorkerPool` groups the workers of one process to stop them
 together, on demand or on SIGTERM, SIGINT and SIGQUIT (`GracefulShutdown`,
 through async-primitives' `SignalHandler`), and sums their counters.
 `CancellationBridge::bind($worker, $token)` stops a worker when an event-loop
-cancellation token is cancelled. A stop that comes while no run is in
-progress is kept, unless an earlier stop already ended the last run: the next `run()` or `start()` returns without taking a job, and the one
-after it works as usual.
+cancellation token is cancelled.
+
+One `stop()` ends one run: the run in progress or, when there is none, the next
+`run()` or `start()`, which then takes no job. This holds also after a run that
+ended by itself, at `maxJobs` or the memory limit: a `stop()` then ends the next
+one. Repeating a `stop()` that ended a run changes nothing, so a stopped worker
+can run again.
 
 ## Drivers
 
@@ -591,6 +595,14 @@ than your application can write to the backend, sign the payloads
 (HMAC-SHA256, verified before decoding) and list the job classes. A forged or altered payload fails with
 `SignatureMismatchException` 4042, a `MalformedPayloadException`, before any object is created.
 
+A worker that cannot restore a job moves its payload to the poison list (on
+PostgreSQL its row is marked `poison`) and does not try again, even when the cause
+would pass: a class that the worker does not have or does not list, a signature
+of another key, or an exception of the autoloader or of the job's own
+`__wakeup()`. Deploy a new job class, and its entry in the list, to every worker
+before the first job of that class is dispatched, and open connections in the
+handler, not in the job.
+
 ## Observability
 
 Metrics go to an async-primitives `MetricsCollector` (counters, gauges and
@@ -676,7 +688,7 @@ the container when they are bound.
 - `DeduplicationMiddleware` remembers jobs in one process: another worker does not see them. Dispatching has no option for the `dedup_key` and `timeout` stamps; only an envelope pushed through the driver carries them.
 - The package has no recurring schedule, no job chain and no callback at the end of a batch: read the batch's progress, or listen to the job events.
 - A job is as durable as its store. Redis without persistence, or with an eviction policy that may remove any key, can lose waiting jobs; the jobs of `MemoryDriver` end with the process.
-- Dead letters and payloads that do not decode stay in the store: nothing trims them. You can replay a dead letter; to delete one, use the store's own commands.
+- Dead letters and payloads that do not decode stay in the store: nothing trims them. You can replay a dead letter. No method lists or replays a refused payload: on Redis, once its cause is gone, read it from the `poison` list and call `$driver->push($queue, $serializer->deserialize($payload))`. To delete either, use the store's own commands.
 - Under `RateLimitedDriver`, a poll of an empty queue spends quota too ([ADR-007](docs/adr/ADR-007-rate-limiting-delegation.md)).
 - Signal handlers are process-wide: registering one replaces any other pcntl handler for that signal ([ADR-001](docs/adr/ADR-001-signal-handler-composition.md)).
 - A bridge used without its package fails with PHP's class-not-found error: a plain installation pulls no event loop, promise library or PSR-14 dispatcher ([ADR-003](docs/adr/ADR-003-optional-ecosystem-bridges.md)).
@@ -694,11 +706,11 @@ messages start with `[QU_<code>]`.
 
 | Code | Class | Family | Named constructors |
 |---|---|---|---|
-| 4001 | `InvalidConfigurationException` | Configuration | `blank()`, `negative()`, `notPositive()`, `belowOne()` (each names the setting), `sleepRangeInverted()`, `bindingOfAnotherType()` (names the container entry) |
+| 4001 | `InvalidConfigurationException` | Configuration | `blank()`, `negative()`, `notPositive()`, `belowOne()`, `notAPort()`, `postgresRange()` (each names the setting), `sleepRangeInverted()`, `invalidContext()`, `dedicatedPostgresSession()`, `postgresText()`, `bindingOfAnotherType()` (names the container entry) |
 | 4010 | `PushFailedException` | Runtime | `onQueue()`: a push, or a dead-letter write |
 | 4011 | `PopFailedException` | Runtime | `onQueue()`: a pop, or a payload that does not decode |
 | 4012 | `AcknowledgeFailedException` | Runtime | `forJob()` |
-| 4014 | `OperationFailedException` | Runtime | `onQueue()`: a count, flush, inspection, move or batch |
+| 4014 | `OperationFailedException` | Runtime | `onQueue()`: a count, flush, inspection, move or batch; `staleLease()`: a delivery whose lease ended, also a redelivery that went back to the queue |
 | 4015 | `ScriptFailedException` | Runtime | `errorReply()`: a Lua script Redis rejected |
 | 4016 | `InconsistentBatchException` | Runtime | `countsDoNotAddUp()` |
 | 4017 | `TransactionFailedException` | Runtime | `aborted()` for a missing EXEC result, `partial()` for a failed command |
@@ -760,6 +772,14 @@ The records of earlier versions stay in [docs/quality](docs/quality), and [SECUR
 ## Compatibility
 
 The 86 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 5 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
+
+6.4.0 makes three exceptions, to correct wrong results:
+
+- `JobIdentifier` refuses a UUID with a line break after it ([ADR-015](docs/adr/ADR-015-monotonic-identifiers.md)).
+- Three kinds of stored jobs are refused with `MalformedPayloadException` and go to the poison list: an envelope of `PhpJobSerializer` with a field missing or with an identifier that is no lowercase UUID, a payload in Redis that names another job than its record, and a job that throws while PHP restores it ([Payload security](#payload-security), [ADR-010](docs/adr/ADR-010-payload-integrity.md)).
+- A `stop()` that comes while no run is in progress is kept for the next run, also after a run that ended by itself; it was lost before ([Workers](#workers), [ADR-006](docs/adr/ADR-006-worker-resilience.md)).
+
+All other jobs that 6.3 stored are read as before, and workers of 6.3 and 6.4 can share a queue.
 
 ## Development
 

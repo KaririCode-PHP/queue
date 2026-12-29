@@ -59,6 +59,22 @@ that no longer decoded, and `status()` read its counts in three round trips.
   back. Listings leave out records that no longer decode.
 - `BlockingPop` is not supported: a script cannot block.
 
+## Amendment — 2026-12-28: a redelivery beside the first run (6.4.0)
+
+A lease can end while its job still runs. The job is then delivered again, perhaps
+to the same process, where `DeduplicationMiddleware` skips it. Acknowledging that
+delivery removed the only record of a job that could still fail.
+
+- `JobQueue` pushes a redelivery that was skipped beside a run of the same job
+  back, with the attempts it arrived with and a delay of at least one second
+  (`queue.job.redelivery_deferred`), and reports a failure with
+  `OperationFailedException::staleLease()`.
+- A redelivery that reaches another process runs there: delivery stays at least
+  once.
+- A payload that names another job than its record is poison: its acknowledgement
+  would go to the other job, and the record would come back after every lease
+  (ADR-010).
+
 ## Consequences
 
 - No job is lost when a worker crashes, and promotion creates no duplicate
@@ -71,8 +87,8 @@ that no longer decoded, and `status()` read its counts in three round trips.
   must be idempotent.
 - `leaseSeconds` must exceed the longest job; keep it above the timeout
   limit (the rule Laravel states for `retry_after`).
-- Delays and leases use the client clock: worker hosts must be
-  NTP-synchronised.
+- Delays and leases use the time of the Redis server since 6.2.0, and the client
+  clock before. The client clock still gives an envelope its timestamps.
 - Workers poll with adaptive backoff.
 
 ## Alternatives Considered

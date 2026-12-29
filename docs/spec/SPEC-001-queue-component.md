@@ -1,7 +1,7 @@
 # SPEC-001 — Queue Component
 
-**Version:** 6.3.0
-**Date:** 2026-12-18
+**Version:** 6.4.0
+**Date:** 2026-12-28
 **Status:** Normative
 **Implements:** ARFA 1.3 P1 (Immutable State), P2 (Reactive Flow), P3
 (Adaptive Context), P4 (Protocol Agnosticism), P5 (Observability); ADR-001
@@ -315,7 +315,8 @@ nothing.
   A stale ACK, fail, release, renewal or retry MUST NOT change state.
   If heartbeat is enabled, the first cooperative resume at or after each
   third of the lease extends it. Keep blocking sections shorter than the lease.
-  Drain all old consumers and producers before switching writers.
+  A worker older than 6.2.0 writes and checks no receipt: stop the producers and
+  let such workers finish before the first newer one starts.
 
 ### 7.4 Inspection and batch progress (ADR-014)
 

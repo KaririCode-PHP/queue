@@ -67,7 +67,8 @@ use Psr\Clock\ClockInterface;
  * leaseSeconds must exceed the longest job runtime — keep it above the
  * TimeoutMiddleware limit, or a job still running is redelivered to
  * another worker. Redis TIME governs priority, delay and lease deadlines.
- * Each delivery has an opaque receipt. Drain pre-upgrade workers before rollout.
+ * Each delivery has an opaque receipt. Workers older than 6.2.0 know none: stop
+ * them before the first newer one starts.
  *
  * Not supported: blocking pop (a Lua script cannot block), so workers
  * poll with adaptive backoff.

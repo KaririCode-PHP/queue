@@ -13,7 +13,10 @@ follows [Semantic Versioning](https://semver.org/).
   the store: if the first run then failed, there was nothing to retry or
   dead-letter. The redelivery now goes back to the queue, counted as
   `queue.job.redelivery_deferred`. Its `JobResult` is a failure (`STALE_LEASE`), so
-  the worker's `failedCount` includes it.
+  the worker's `failedCount` includes it, and it counts towards `maxJobs`. It comes
+  back after each backoff until the first run ends: keep `leaseSeconds` above the
+  longest job, or turn the heartbeat on. Give each `JobQueue` its own
+  `DeduplicationMiddleware`: with one instance in two queues the job is still lost.
 - **A stored job that PHP cannot restore no longer comes back for ever.** An object
   of a class outside `allowedClasses` in `PhpJobSerializer`, or a value that does
   not fit a typed property of the job, raised a `TypeError` that the drivers did
@@ -22,16 +25,28 @@ follows [Semantic Versioning](https://semver.org/).
   when the job's own `__unserialize()` or `__wakeup()` throws, when an envelope of
   `PhpJobSerializer` lacks a field, and when a payload in Redis names another job
   than the record that holds it. `DecodeFailedException::ofAnotherRecord()` is new.
+  6.3.0 tried such a job again after each lease, and one whose trouble had passed
+  then ran. Now its payload stays in the poison list until you queue it again by
+  hand ([Limits](README.md#limits)). **Open connections in the handler, not in
+  `__wakeup()`, and deploy a new job class, and its entry in `allowedClasses`, to
+  every worker before the first job of that class is dispatched**:
+  `PhpJobSerializer` now also refuses a class that the worker does not have yet, as
+  `JsonJobSerializer` did before.
 - **A `stop()` before `run()` or `start()` is no longer forgotten.** The next run
   ends without taking a job, and the one after it works as usual. A
   `CancellationBridge` bound to a token that is already cancelled now stops the
   worker. **Check code that calls `stop()` or `WorkerPool::stopAll()` after a run
   that ended by itself**, at `maxJobs` or the memory limit: that call did nothing
   before, and now the next `run()` or `start()` of the same worker takes no job.
-
 - `queue:work` keeps a SIGTERM or SIGINT that comes while the container builds the
   worker: it ends without taking a job.
 - `JobIdentifier` refuses a UUID with a line break after it.
+
+Some of these entries refuse what 6.3.0 accepted, and `stop()` now has an effect
+where it had none. They are exceptions to the compatibility promise of 6.x, to
+correct wrong results: [Compatibility](README.md#compatibility) lists them with
+their decision records. All other jobs that 6.3 stored are read as before, and
+workers of 6.3 and 6.4 can share a queue.
 
 ### Changed
 

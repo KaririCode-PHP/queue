@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.4.0] — 2026-12-28
+
 ### Fixed
 
 - **`DeduplicationMiddleware` no longer loses a job whose lease expires while it
@@ -50,11 +52,23 @@ workers of 6.3 and 6.4 can share a queue.
 
 ### Changed
 
+- **`kariricode/exception` ^3.0 is required.** 2.x is no longer accepted, because its support ends.
+  Exception 3.0 changes no class, family, code or message of the exceptions of this package. Only code that
+  uses `InvalidCodeBlockException`, `InvalidErrorCodeTableException` or `InvalidFailureException` of
+  `kariricode/exception` may have to change: 3.0 replaces the last two by six classes, and every one is
+  built by a named constructor. See its
+  [upgrade guide](https://github.com/KaririCode-PHP/exception/blob/main/UPGRADE.md#upgrading-from-2x-to-30).
+- `kariricode/async-primitives` ^5.2 is required, and the optional packages go with this version from
+  `kariricode/async` 6.2, `kariricode/console` 7.1 and `kariricode/eventloop` 6.1: their earlier versions
+  need Exception 2.x.
 - `composer security` also runs the tests that put a fault into a security control
   and expect a refusal: `kcode test --group=fail-closed`.
-- Development only: KaririCode DevKit 1.14.0 runs the gates, and its own cognitive
-  complexity check replaces an abandoned dependency. The limits are unchanged; the
-  instruction baseline of the dispatch lane was measured again on PHP 8.4.28.
+- For the development of this package only: the cognitive complexity check of KaririCode
+  DevKit replaces an abandoned dependency, with the same limits, and the instruction
+  baseline of the dispatch lane was measured again on PHP 8.4.28.
+- The package declares KaririCode Specification 4.11.0 (`extra.kariricode.spec`), and its quality
+  record is [QD-V4110-COMPLIANCE](docs/quality/QD-V4110-COMPLIANCE.md). CI runs the gates with
+  KaririCode DevKit 1.15.0, pinned by version and SHA-256.
 
 ### Documentation
 
@@ -433,7 +447,11 @@ Delivered as tarballs and never published:
   properties; workers gained `Stoppable` and `ObservableWorker`; the
   dependency on kariricode/async-helper became kariricode/async-primitives.
 
-[Unreleased]: https://github.com/KaririCode-PHP/queue/compare/v6.2.0...HEAD
+[Unreleased]: https://github.com/KaririCode-PHP/queue/compare/v6.4.0...HEAD
+[6.4.0]: https://github.com/KaririCode-PHP/queue/compare/v6.3.0...v6.4.0
+[6.3.0]: https://github.com/KaririCode-PHP/queue/compare/v6.2.0...v6.3.0
+[5.0.0]: https://github.com/KaririCode-PHP/queue/compare/v4.1.0...v5.0.0
+[4.1.0]: https://github.com/KaririCode-PHP/queue/compare/v4.0.0...v4.1.0
 [6.2.0]: https://github.com/KaririCode-PHP/queue/compare/v6.1.1...v6.2.0
 [6.1.1]: https://github.com/KaririCode-PHP/queue/compare/v6.1.0...v6.1.1
 [6.1.0]: https://github.com/KaririCode-PHP/queue/compare/v6.0.0...v6.1.0

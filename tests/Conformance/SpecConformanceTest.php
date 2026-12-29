@@ -380,23 +380,23 @@ final class SpecConformanceTest extends TestCase
         self::assertSame(
             [
                 'php' => '^8.4',
-                'kariricode/async-primitives' => '^5.0',
+                'kariricode/async-primitives' => '^5.2',
                 'kariricode/contract' => '^2.14.1',
-                'kariricode/exception' => '^2.1',
+                'kariricode/exception' => '^3.0',
                 'psr/clock' => '^1.0',
             ],
             $composer['require'],
-            'ADR-003: the event loop, promises and PSR-14 stay optional; exception 2.1 and async-primitives 4.2 classify by category (ADR-018)',
+            'ADR-003: the event loop, promises and PSR-14 stay optional; exception and async-primitives classify by category (ADR-018)',
         );
         self::assertSame(
-            ['kariricode/async' => '^6.0', 'kariricode/console' => '^6.1 || ^7.0', 'kariricode/eventloop' => '^6.0', 'psr/event-dispatcher' => '^1.0'],
+            ['kariricode/async' => '^6.2', 'kariricode/console' => '^7.1', 'kariricode/eventloop' => '^6.1', 'psr/event-dispatcher' => '^1.0'],
             $composer['require-dev'],
             'the optional integrations resolve with the runtime; the tools come from devkit.php (ADR-017)',
         );
         self::assertSame(['ext-pdo_pgsql', 'ext-redis', 'kariricode/async', 'kariricode/console', 'kariricode/eventloop', 'kariricode/rate-limiter', 'psr/event-dispatcher'], array_keys($composer['suggest']), 'ADR-003');
         self::assertSame(['version' => '1.3', 'level' => 1], $composer['extra']['kariricode']['arfa'], '§29.3 G4');
         self::assertSame(['version' => '5.0', 'level' => 1], $composer['extra']['kariricode']['asvs'], '§29.3 G4');
-        self::assertSame('4.8.1', $composer['extra']['kariricode']['spec'], 'E-044');
+        self::assertSame('4.11.0', $composer['extra']['kariricode']['spec'], 'E-044');
         self::assertSame('QU 4000–4099', $composer['extra']['kariricode']['error-code-range']);
     }
 

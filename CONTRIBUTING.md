@@ -16,7 +16,7 @@ The fail-closed suite puts a fault or a hostile payload into each control of `SE
 
 The Redis suites need ext-redis and a server at `REDIS_HOST` / `REDIS_PORT` (default `127.0.0.1:6379`); without them they are skipped, and CI runs them. Each test uses keys under a random prefix and deletes them afterwards. The signal tests need ext-pcntl and ext-posix.
 
-## Code rules (KaririCode Spec V4.3.3)
+## Code rules (KaririCode Spec V4.11.0)
 
 - **Files.** `declare(strict_types=1)`, one type per file, PSR-4, PER Coding Style.
 - **Type docblocks.** Each states the domain role, its preconditions, thread-safety and side effects, a usage example, references and an `@see` link (§17). The conformance suite checks the markers, that every example parses, and that a type an ADR discusses cites it.

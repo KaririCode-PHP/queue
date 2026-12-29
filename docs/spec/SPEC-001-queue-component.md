@@ -561,7 +561,7 @@ default, plus the middleware of §6), `createWorker()` and `createPool()`.
 
 Every failure is a final class on the kariricode/exception base of its
 family, built only by its named constructors, one per rule; the private
-constructor fixes the code (Specification 4.8.1 §8.4). The family says who
+constructor fixes the code (Specification 4.11.0 §8.4). The family says who
 must act. Messages are fixed text prefixed `[QU_<code>]`: queue names,
 operations, settings, options, fields and job classes are quoted; job and
 batch identifiers, rejected values and what Redis reported are typed data

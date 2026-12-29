@@ -166,10 +166,10 @@ it:
 |---|---|
 | ext-pdo_pgsql | `Core\Driver\PostgresDriver` |
 | ext-redis | `Core\Driver\RedisDriver` |
-| kariricode/eventloop | `Integration\EventLoopWorker`, `Integration\CancellationBridge` |
-| kariricode/async | `Integration\PromiseDispatcher` |
+| kariricode/eventloop ^6.1 | `Integration\EventLoopWorker`, `Integration\CancellationBridge` |
+| kariricode/async ^6.2 | `Integration\PromiseDispatcher` |
 | kariricode/console ^7.1 | `queue:work` |
-| kariricode/rate-limiter | a limiter for `Integration\RateLimitedDriver` |
+| kariricode/rate-limiter ^4.3 | a limiter for `Integration\RateLimitedDriver` |
 | psr/event-dispatcher | `Integration\EventDispatchBridge` (PSR-14 events) |
 
 ## Installation
@@ -350,10 +350,10 @@ mutable singletons, transactions or globals outside that storage.
 
 ## Transactional Outbox and Inbox
 
-A payment and its event commit together in the ORM. A separate relay
-publishes the event. If that relay dies after the destination accepts a job, the
-next poll can enqueue another copy. The consumer deduplicates by event
-identity across both transport IDs.
+A payment and its event commit together in the ORM (`kariricode/orm` ^8.3). A
+separate relay publishes the event. If that relay dies after the destination
+accepts a job, the next poll can enqueue another copy. The consumer deduplicates
+by event identity across both transport IDs.
 
 ```php
 // illustrative — the application supplies a dedicated relay connection,
@@ -795,7 +795,7 @@ psr/event-dispatcher), and there is no Docker or Makefile.
 composer install     # the runtime dependencies, from composer.lock
 kcode init           # the toolchain pinned in devkit.php, into .kcode/
 composer check       # style, PHPStan, Psalm, complexity, the suites, mutation
-composer security    # validate, audit of both locks, secret scan
+composer security    # validate, audit of both locks, secret scan, the fail-closed tests
 composer sbom        # CycloneDX 1.5 to sbom.cdx.json
 composer perf-cachegrind  # the queue-dispatch lane against its baseline (Valgrind; ADR-020)
 ```

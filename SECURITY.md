@@ -104,3 +104,18 @@ Shared state across jobs on persistent workers: the package declares no
 static properties or variables, and workers clear the `ContextStorage`
 after every job (`declaresNoStaticProperties`,
 `eachJobLeavesAnEmptyContextBehind`).
+
+## Supply chain
+
+- Runtime dependencies: `kariricode/contract` (shared interfaces),
+  `kariricode/exception` (the bases of the exceptions),
+  `kariricode/async-primitives` (metrics, backoff, time limits and signals) and
+  `psr/clock`. The application installs the packages of the
+  [optional parts](README.md#requirements) that it uses.
+- `composer.lock` and `devkit.lock` are committed. `composer security` audits the
+  runtime and the toolchain, scans the tree for secrets and runs the fail-closed
+  tests.
+- `composer sbom` writes a CycloneDX 1.5 document; CI keeps it as a build artifact.
+- CI checks the SHA-256 of KaririCode DevKit before it runs, pins every action by
+  its full commit SHA and runs the dependency review on pull requests.
+- Each release is a signed tag (Specification 4.11.0 §32.2).

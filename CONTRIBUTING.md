@@ -20,7 +20,7 @@ The Redis suites need ext-redis and a server at `REDIS_HOST` / `REDIS_PORT` (def
 
 - **Files.** `declare(strict_types=1)`, one type per file, PSR-4, PER Coding Style.
 - **Type docblocks.** Each states the domain role, its preconditions, thread-safety and side effects, a usage example, references and an `@see` link (§17). The conformance suite checks the markers, that every example parses, and that a type an ADR discusses cites it.
-- **Prohibited.** Zero-argument `get*()` methods, `set*()` methods, `toArray()`/`fromArray()`, magic methods, static state, bare `object` parameters, error suppression with `@`, `error_log()` and debug output, and imports from outside this package, kariricode/async-primitives, kariricode/contract, kariricode/exception and PSR-20 — kariricode/eventloop, kariricode/async and PSR-14 only in `Integration/` (ADR-003).
+- **Prohibited.** Zero-argument `get*()` methods, `set*()` methods, `toArray()`/`fromArray()`, magic methods, static state, bare `object` parameters, error suppression with `@`, `error_log()` and debug output, and imports from outside this package, kariricode/async-primitives, kariricode/contract, kariricode/exception and PSR-20 — kariricode/async, kariricode/console, kariricode/eventloop and PSR-14 only in `Integration/` (ADR-003).
 - **Time.** "Now" comes from the driver's PSR-20 clock (ADR-013); durations and deadlines use `hrtime()`; randomness comes from `Random\Randomizer`.
 - **Backend faults.** A driver reports a backend failure as a `DriverFailureException` (one of its final classes) with the backend's error chained or kept as typed data; nothing that fails is taken for success (ADR-009). `JobQueue` and the workers never let a backend fault or a listener stop a worker (ADR-006).
 - **Complexity.** Cyclomatic ≤ 10, cognitive ≤ 15, nesting ≤ 3, parameters ≤ 4 (§13; the constructor of a readonly Parameter Object is exempt, ADR-011). `tools/complexity-baseline.json` lists accepted breaches with their reasons; it is empty and may only stay so.
@@ -31,4 +31,4 @@ The Redis suites need ext-redis and a server at `REDIS_HOST` / `REDIS_PORT` (def
 
 - **ADRs** go in `docs/adr/` with Status, Date, and the sections Context, Decision, Consequences, Alternatives Considered and References, in that order.
 - **Commits** follow Conventional Commits.
-- **Releases** follow Semantic Versioning. Tags should be signed (`git tag -s`); releases created from the GitHub UI are not, for now.
+- **Releases** follow Semantic Versioning. Each release is a signed tag (`git tag -s`) on the revision whose gates passed (§32.2).

@@ -6,7 +6,7 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [6.4.0] — 2026-12-28
+## [6.4.0] — 2026-12-29
 
 ### Fixed
 
@@ -58,14 +58,17 @@ workers of 6.3 and 6.4 can share a queue.
   `kariricode/exception` may have to change: 3.0 replaces the last two by six classes, and every one is
   built by a named constructor. See its
   [upgrade guide](https://github.com/KaririCode-PHP/exception/blob/main/UPGRADE.md#upgrading-from-2x-to-30).
-- `kariricode/async-primitives` ^5.2 is required, and the optional packages go with this version from
-  `kariricode/async` 6.2, `kariricode/console` 7.1 and `kariricode/eventloop` 6.1: their earlier versions
-  need Exception 2.x.
-- `composer security` also runs the tests that put a fault into a security control
-  and expect a refusal: `kcode test --group=fail-closed`.
-- For the development of this package only: the cognitive complexity check of KaririCode
-  DevKit replaces an abandoned dependency, with the same limits, and the instruction
-  baseline of the dispatch lane was measured again on PHP 8.4.28.
+- `kariricode/async-primitives` ^5.2 is required. The optional packages go with this version from
+  `kariricode/async` 6.2, `kariricode/console` 7.1, `kariricode/eventloop` 6.1, `kariricode/rate-limiter` 4.3
+  and, for the outbox, `kariricode/orm` 8.3: their earlier versions need Exception 2.x. **Update them
+  together: `composer update "kariricode/*"`.** `composer update kariricode/queue` alone, or another package
+  that still needs 2.x, leaves queue 6.3.0 in place, without the corrections above. An application with
+  `kariricode/console` 6 has to allow ^7.1 first.
+- For the development of this package only: `composer security` also runs the tests that
+  put a fault into a security control and expect a refusal
+  (`kcode test --group=fail-closed`); the cognitive complexity check of KaririCode DevKit
+  replaces an abandoned dependency, with the same limits; and the instruction baseline of
+  the dispatch lane was measured again on PHP 8.4.28.
 - The package declares KaririCode Specification 4.11.0 (`extra.kariricode.spec`), and its quality
   record is [QD-V4110-COMPLIANCE](docs/quality/QD-V4110-COMPLIANCE.md). CI runs the gates with
   KaririCode DevKit 1.15.0, pinned by version and SHA-256.
@@ -74,6 +77,9 @@ workers of 6.3 and 6.4 can share a queue.
 
 - The README opens with what the library is for, its use cases and its feature
   families (Specification 4.11.0 §17.2, E-101).
+- SECURITY.md sets the time in which a confirmed vulnerability is corrected: 7, 30, 90
+  or 180 days, by its severity (ASVS 5.0 V15.1.1). It no longer says that every worker
+  stops at the memory limit: `EventLoopWorker` has none.
 
 ## [6.3.0] — 2026-12-23
 
@@ -450,10 +456,10 @@ Delivered as tarballs and never published:
 [Unreleased]: https://github.com/KaririCode-PHP/queue/compare/v6.4.0...HEAD
 [6.4.0]: https://github.com/KaririCode-PHP/queue/compare/v6.3.0...v6.4.0
 [6.3.0]: https://github.com/KaririCode-PHP/queue/compare/v6.2.0...v6.3.0
-[5.0.0]: https://github.com/KaririCode-PHP/queue/compare/v4.1.0...v5.0.0
-[4.1.0]: https://github.com/KaririCode-PHP/queue/compare/v4.0.0...v4.1.0
 [6.2.0]: https://github.com/KaririCode-PHP/queue/compare/v6.1.1...v6.2.0
 [6.1.1]: https://github.com/KaririCode-PHP/queue/compare/v6.1.0...v6.1.1
 [6.1.0]: https://github.com/KaririCode-PHP/queue/compare/v6.0.0...v6.1.0
 [6.0.0]: https://github.com/KaririCode-PHP/queue/compare/v5.0.0...v6.0.0
+[5.0.0]: https://github.com/KaririCode-PHP/queue/compare/v4.1.0...v5.0.0
+[4.1.0]: https://github.com/KaririCode-PHP/queue/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/KaririCode-PHP/queue/releases/tag/v4.0.0

@@ -7,6 +7,8 @@ namespace KaririCode\Queue\Tests\Unit\Exception;
 use KaririCode\Contract\Exception\Configuration;
 use KaririCode\Contract\Exception\Runtime;
 use KaririCode\Contract\Exception\Validation;
+use KaririCode\Exception\Category;
+use KaririCode\Exception\Failure;
 use KaririCode\Queue\Exception\AcknowledgeFailedException;
 use KaririCode\Queue\Exception\DecodeFailedException;
 use KaririCode\Queue\Exception\EncodeFailedException;
@@ -59,6 +61,25 @@ use ReflectionProperty;
 #[CoversClass(QuCode::class)]
 final class NamedConstructorsTest extends TestCase
 {
+    #[Test]
+    #[Group('fail-closed')]
+    public function classificationKeepsRejectedDataAndDriverDetailsPrivate(): void
+    {
+        $invalid = Failure::of(InvalidIdentifierException::notUuid('private-job'));
+        self::assertSame(Category::Validation, $invalid->category);
+        self::assertSame('QU_4024', $invalid->code);
+        self::assertStringNotContainsString('private-job', $invalid->message);
+
+        $cause = new \RuntimeException('private-host');
+        $error = AcknowledgeFailedException::forJob('private-job', $cause);
+        $failure = Failure::of($error);
+        self::assertSame(Category::Runtime, $failure->category);
+        self::assertNull($failure->code);
+        self::assertSame($error, $failure->cause);
+        self::assertSame($cause, $error->getPrevious());
+        self::assertStringNotContainsString('private-', $failure->message);
+    }
+
     /** @return iterable<string, array{\Closure(): QueueException, QuCode, class-string, string, array<string, mixed>}> */
     public static function constructors(): iterable
     {

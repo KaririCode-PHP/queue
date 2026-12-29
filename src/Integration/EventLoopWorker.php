@@ -220,8 +220,10 @@ final class EventLoopWorker implements ObservableWorker
             }
 
             if (++$this->handled === $this->maxJobs) {
-                $this->stopRequest->end();
-                $this->endPolling();
+                if ($this->isRunning()) { // a job that stopped the worker has already ended this run
+                    $this->stopRequest->end();
+                    $this->endPolling();
+                }
 
                 return;
             }

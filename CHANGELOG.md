@@ -6,6 +6,15 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A failure whose message is not UTF-8 reaches the dead letters.**
+  `JsonJobSerializer` refused to encode it, such as the Latin-1 text of a database
+  or a string cut inside a character, so neither the retry nor the dead letter was
+  stored: a permanent failure ran again after each lease until the budget ended,
+  and its reason was lost. The reason is now stored with U+FFFD in place of the
+  bytes that are not UTF-8.
+
 ## [6.4.0] — 2026-12-29
 
 ### Fixed

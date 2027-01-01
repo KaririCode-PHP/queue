@@ -189,6 +189,8 @@ Workers clear the context storage after each job (§10).
 
 - The failure is recorded with the message of its root cause:
   `UnprocessableJobException`'s chained cause when there is one.
+  `JsonJobSerializer` stores a message that is not UTF-8 with U+FFFD in place
+  of the bytes that are not, so it never keeps a job from its dead letter.
 - An `UnprocessableJobException` (4020, 4023) is permanent: the job goes to
   the dead-letter queue at once.
 - Otherwise, if `canRetry()`, the job is pushed back as `Retrying` with a

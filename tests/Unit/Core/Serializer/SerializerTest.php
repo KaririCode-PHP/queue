@@ -161,6 +161,28 @@ final class SerializerTest extends TestCase
         yield 'php' => [new PhpJobSerializer()];
     }
 
+    #[Group('fail-closed')]
+    #[Test]
+    public function aFailureReasonThatIsNotUtf8IsStoredReadable(): void
+    {
+        $envelope = new JobEnvelope(job: new SampleJob(), id: JobIdentifier::at(new \DateTimeImmutable()), createdAt: new \DateTimeImmutable());
+        $serializer = new JsonJobSerializer();
+        $reasons = [
+            "Cart\xE3o recusado" => "Cart\u{FFFD}o recusado",
+            "conex\xC3" => "conex\u{FFFD}",
+            'Cartão recusado / "42"' => 'Cartão recusado / "42"',
+            '' => '',
+        ];
+
+        foreach ($reasons as $reason => $stored) {
+            $failed = $envelope->withFailed($reason, new \DateTimeImmutable());
+
+            self::assertSame($stored, $serializer->deserialize($serializer->serialize($failed))->failReason);
+        }
+
+        self::assertNull($serializer->deserialize($serializer->serialize($envelope))->failReason);
+    }
+
     #[DataProvider('encoders')]
     #[Test]
     public function aJobThatCannotBeEncodedIsReportedWithItsCause(JobSerializer $serializer): void

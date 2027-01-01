@@ -18,7 +18,8 @@ use KaririCode\Queue\Exception\MalformedPayloadException;
  * JSON envelope with the job object PHP-serialized in a base64 field.
  *
  * Envelope metadata stays human-readable in the backend; the job keeps
- * arbitrary PHP types. Decoding validates the structure first and turns
+ * arbitrary PHP types. A failure reason that is not UTF-8 is stored with
+ * U+FFFD in place of the bytes that are not. Decoding validates the structure first and turns
  * every malformed payload into MalformedPayloadException.
  *
  * Security: the job field goes through unserialize(). Payloads written by
@@ -96,7 +97,7 @@ final class JsonJobSerializer implements JobSerializer
                 'created_at' => $envelope->createdAt->format(\DateTimeInterface::RFC3339_EXTENDED),
                 'processed_at' => $envelope->processedAt?->format(\DateTimeInterface::RFC3339_EXTENDED),
                 'failed_at' => $envelope->failedAt?->format(\DateTimeInterface::RFC3339_EXTENDED),
-                'fail_reason' => $envelope->failReason,
+                'fail_reason' => self::readableReason($envelope->failReason),
                 'stamps' => $envelope->stamps,
                 'context' => $envelope->context,
             ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
@@ -134,6 +135,17 @@ final class JsonJobSerializer implements JobSerializer
         } catch (\Throwable $throwable) {
             throw DecodeFailedException::fieldInvalid($throwable);
         }
+    }
+
+    /**
+     * The reason comes from any exception, so its text can hold bytes JSON
+     * does not take: a database that answers in Latin-1, a string cut inside
+     * a character. The job must reach its dead letter all the same.
+     */
+    private static function readableReason(?string $reason): ?string
+    {
+        /** @var string|null */
+        return json_decode(json_encode($reason, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), flags: JSON_THROW_ON_ERROR);
     }
 
     /**

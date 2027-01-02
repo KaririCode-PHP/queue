@@ -283,8 +283,9 @@ nothing.
 - Keys share the hash tag `{queue}` under the prefix (`kc_queue:` by
   default), so a queue lives in one Redis Cluster slot: `jobs` (hash of
   `"<readyScore>|<payload>"`), `ready`, `delayed`, `reserved` (sorted sets),
-  `deliveries` (hash), `failed` and `poison` (lists), `batch:{id}` (hash,
-  expiring after `batchTtlSeconds`, 7 days by default).
+  `deliveries` (hash: reservations, `@id` the receipt, `#id` the batch),
+  `failed` and `poison` (lists), `batch:{id}` (hash, expiring after
+  `batchTtlSeconds`, 7 days by default).
 - Order: higher priority first, then enqueue time (score
   `−priority·10¹³ + enqueuedAtMs`), ties broken by job id (§3.3).
 - `pop()` is one Lua script: due delayed jobs and expired leases return to
@@ -330,7 +331,8 @@ nothing.
   and counts a batch member as cancelled; `move()` moves a waiting job to
   another queue and refuses batch members; `retryFailed()` atomically transfers the exact dead letter to ready and decrements the failed batch count on Redis.
 - Batch progress is counted by the driver, once per job, in the same atomic
-  step that settles it. `BatchProgress` refuses counts that do not add up
+  step that settles it. A job whose payload cannot be read counts as failed
+  in its batch and in `status()`. `BatchProgress` refuses counts that do not add up
   (`MalformedPayloadException` 4016).
 
 ### 7.5 Rate limiting (ADR-007)

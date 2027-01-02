@@ -36,7 +36,8 @@ use Psr\Clock\ClockInterface;
  *   {prefix}{queue}:ready       ZSET  id, score = -priority·10¹³ + enqueuedAtMs
  *   {prefix}{queue}:delayed     ZSET  id, score = availableAtMs
  *   {prefix}{queue}:reserved    ZSET  id, score = leaseExpiresAtMs
- *   {prefix}{queue}:deliveries  HASH  id → reservations since the last push, @id → receipt
+ *   {prefix}{queue}:deliveries  HASH  id → reservations since the last push, @id → receipt,
+ *                                     #id → batch ID, for a payload that cannot be read
  *   {prefix}{queue}:failed      LIST  dead-lettered envelopes
  *   {prefix}{queue}:poison      LIST  payloads that could not be decoded
  *   {prefix}{queue}:batch:{id}  HASH  total, completed, failed, cancelled; expires after batchTtlSeconds
@@ -133,7 +134,7 @@ final class RedisDriver implements QueueDriver, LeaseHeartbeat
     private const int MAINTENANCE_BATCH = 100;
 
     // The receipt is independent of the attempt count, which resets on retry.
-    // A UUID cannot collide with the prefixed hash field used for its receipt.
+    // A UUID cannot collide with the prefixed hash fields of its receipt and batch.
     private const string LEASE = <<<'LUA'
         local t = redis.call('TIME')
         local now = tonumber(t[1])*1000 + math.floor(tonumber(t[2])/1000)
@@ -187,6 +188,8 @@ final class RedisDriver implements QueueDriver, LeaseHeartbeat
                 local key = KEYS[tonumber(batch)]
                 redis.call('HINCRBY',key,'total',1)
                 redis.call('EXPIRE',key,ARGV[1])
+                -- The key is '…batch:{id}', and KEYS[1] is '…jobs'
+                redis.call('HSET',KEYS[5],'#' .. id,string.sub(key,#KEYS[1] + 3))
             end
         end
         return 1
@@ -267,7 +270,7 @@ final class RedisDriver implements QueueDriver, LeaseHeartbeat
         redis.call('ZREM', KEYS[2], ARGV[1])
         redis.call('ZREM', KEYS[3], ARGV[1])
         redis.call('ZREM', KEYS[4], ARGV[1])
-        redis.call('HDEL', KEYS[5], ARGV[1], '@' .. ARGV[1])
+        redis.call('HDEL', KEYS[5], ARGV[1], '@' .. ARGV[1], '#' .. ARGV[1])
         if ARGV[4] ~= '' then
             redis.call('LPUSH', KEYS[6], ARGV[4])
         end
@@ -293,7 +296,7 @@ final class RedisDriver implements QueueDriver, LeaseHeartbeat
         end
         redis.call('ZREM', KEYS[3], ARGV[1])
         redis.call('ZREM', KEYS[4], ARGV[1])
-        redis.call('HDEL', KEYS[5], ARGV[1], '@' .. ARGV[1])
+        redis.call('HDEL', KEYS[5], ARGV[1], '@' .. ARGV[1], '#' .. ARGV[1])
         if ARGV[2] ~= '' then
             redis.call('HINCRBY', KEYS[6], 'cancelled', 1)
             redis.call('EXPIRE', KEYS[6], ARGV[3])
@@ -352,6 +355,7 @@ final class RedisDriver implements QueueDriver, LeaseHeartbeat
         if ARGV[2] ~= '' then
             redis.call('HINCRBY',KEYS[7],'failed',-1)
             redis.call('EXPIRE',KEYS[7],ARGV[3])
+            redis.call('HSET',KEYS[5],'#' .. id,string.sub(KEYS[7],#KEYS[1] + 3))
         end
         return 1
         LUA;
@@ -376,7 +380,13 @@ final class RedisDriver implements QueueDriver, LeaseHeartbeat
         redis.call('LPUSH',KEYS[6],ARGV[3])
         redis.call('ZREM',KEYS[2],ARGV[1])
         redis.call('HDEL',KEYS[1],ARGV[1])
-        redis.call('HDEL',KEYS[5],ARGV[1],'@' .. ARGV[1])
+        redis.call('HDEL',KEYS[5],ARGV[1],'@' .. ARGV[1],'#' .. ARGV[1])
+        -- A batch that has expired, or whose counter is no number, must not keep the payload in the queue
+        local count = redis.call('HGET',KEYS[7],'failed') or '0'
+        if ARGV[4] ~= '' and redis.call('HEXISTS',KEYS[7],'total') == 1 and string.match(count,'^%d+$') and #count <= 13 then
+            redis.call('HINCRBY',KEYS[7],'failed',1)
+            redis.call('EXPIRE',KEYS[7],ARGV[5])
+        end
         return 1
         LUA;
 
@@ -670,6 +680,7 @@ final class RedisDriver implements QueueDriver, LeaseHeartbeat
             $redis->zCard($this->key($queueName, 'delayed'));
             $redis->zCard($this->key($queueName, 'reserved'));
             $redis->lLen($this->key($queueName, 'failed'));
+            $redis->lLen($this->key($queueName, 'poison'));
         }));
 
         return new QueueStatus(
@@ -677,7 +688,7 @@ final class RedisDriver implements QueueDriver, LeaseHeartbeat
             pending: self::sumOfFirst($counts, 2),
             capturedAt: $this->clock->now(),
             processing: self::integer($counts[2] ?? null),
-            failed: self::integer($counts[3] ?? null),
+            failed: self::integer($counts[3] ?? null) + self::integer($counts[4] ?? null),
         );
     }
 
@@ -899,10 +910,18 @@ final class RedisDriver implements QueueDriver, LeaseHeartbeat
     private function quarantine(string $queueName, string $jobId, string $payload, string $receipt): void
     {
         try {
-            $this->transaction(operation: 'quarantine', queueName: $queueName, commands: function (\Redis $redis) use ($queueName, $jobId, $payload, $receipt): void {
-                $redis->eval(self::QUARANTINE_SCRIPT, [...$this->jobKeys($queueName), $this->key($queueName, 'poison'), $jobId, $receipt, $payload], 6);
+            // The payload cannot be read, so the batch comes from beside the record
+            $batchId = $this->redis->hGet($this->key($queueName, 'deliveries'), '#' . $jobId);
+            $batchId = \is_string($batchId) ? $batchId : '';
+            $this->transaction(operation: 'quarantine', queueName: $queueName, commands: function (\Redis $redis) use ($queueName, $jobId, $payload, $receipt, $batchId): void {
+                $redis->eval(self::QUARANTINE_SCRIPT, [
+                    ...$this->jobKeys($queueName),
+                    $this->key($queueName, 'poison'),
+                    $this->batchKey($queueName, $batchId),
+                    $jobId, $receipt, $payload, $batchId, (string) $this->batchTtlSeconds,
+                ], 7);
             });
-        } catch (DriverFailureException) {
+        } catch (DriverFailureException|\RedisException) {
             // Do not erase the reservation when quarantine is unavailable.
         }
     }

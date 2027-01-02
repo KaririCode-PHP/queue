@@ -234,6 +234,47 @@ final class PostgresDriverTest extends QueueInspectorContractTestCase
 
     #[Test]
     #[Group('fail-closed')]
+    public function anApplicationTransactionThatHasFailedIsRefusedToo(): void
+    {
+        $driver = new PostgresDriver($this->db);
+        $this->db->beginTransaction();
+
+        try {
+            $this->db->exec('SELECT 1/0');
+            self::fail('the statement ran');
+        } catch (\PDOException $error) {
+            self::assertSame('22012', $error->getCode());
+        }
+
+        $this->expectException(InvalidConfigurationException::class);
+        $driver->pop('q');
+    }
+
+    /** PDO says that a lost session is in a transaction, which sent the operator after the wrong fault. */
+    #[Test]
+    #[Group('fail-closed')]
+    public function everyCallAfterALostSessionNamesTheLoss(): void
+    {
+        $lost = $this->connect();
+        $driver = new PostgresDriver($lost);
+        $process = $lost->query('SELECT pg_backend_pid()');
+        self::assertInstanceOf(\PDOStatement::class, $process);
+        $this->db->exec('SELECT pg_terminate_backend(' . (int) $process->fetchColumn() . ')');
+
+        foreach (['pop', 'pop', 'size', 'status', 'pop'] as $call) {
+            try {
+                $driver->{$call}('q');
+                self::fail($call . '() did not fail');
+            } catch (OperationFailedException $error) {
+                $cause = $error->getPrevious();
+                self::assertInstanceOf(\PDOException::class, $cause);
+                self::assertMatchesRegularExpression('/terminating connection|no connection|closed the connection/', $cause->getMessage(), $call);
+            }
+        }
+    }
+
+    #[Test]
+    #[Group('fail-closed')]
     public function corruptPayloadIsQuarantinedAndCountedOnce(): void
     {
         $driver = new PostgresDriver($this->db);

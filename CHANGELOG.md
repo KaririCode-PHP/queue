@@ -8,6 +8,15 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A payload that cannot be read no longer puts the worker to sleep.** The driver
+  sets it aside, but the worker took the failed `pop()` for an empty queue and
+  backed off: 14 of them held the first good job for 31 seconds. `tryPop()` now
+  polls again at once, up to 32 times in a row, and counts each failure in
+  `queue.driver.pop_error` as before. Any other failure of the driver still backs off.
+- A stamp with a decimal name, such as `2026`, survives `JsonJobSerializer` and
+  `JobEnvelope::withStamp()`. The job was refused as malformed after the round trip,
+  or the stamp got another name. The JSON of a job without stamps now has `{}` for
+  them in place of `[]`; earlier versions read both.
 - **A failure whose message is not UTF-8 reaches the dead letters.**
   `JsonJobSerializer` refused to encode it, such as the Latin-1 text of a database
   or a string cut inside a character, so neither the retry nor the dead letter was

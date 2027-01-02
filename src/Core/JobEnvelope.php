@@ -76,7 +76,7 @@ final readonly class JobEnvelope
         public ?\DateTimeImmutable $failedAt = null,
         public ?string $failReason = null,
 
-        /** @var array<string, mixed> Custom stamps for middleware */
+        /** @var array<array-key, mixed> Custom stamps for middleware */
         public array $stamps = [],
         /** @var array<string, string> Headers that carry the dispatching context, such as the trace (ADR-016) */
         public array $context = [],
@@ -277,7 +277,7 @@ final readonly class JobEnvelope
             processedAt: $this->processedAt,
             failedAt: $this->failedAt,
             failReason: $this->failReason,
-            stamps: [...$this->stamps, $key => $value],
+            stamps: array_replace($this->stamps, [$key => $value]),
             context: $this->context,
             leaseReceipt: $this->leaseReceipt ?? null,
         );

@@ -238,6 +238,20 @@ final class JobQueueTest extends TestCase
     }
 
     #[Test]
+    public function quarantinedMessagesDoNotPutTheWorkerToSleepAndPollingIsBounded(): void
+    {
+        $this->driver->popError = \KaririCode\Queue\Exception\PopFailedException::onQueue('default', \KaririCode\Queue\Exception\DecodeFailedException::stampNamesNotStrings());
+        $this->driver->popFailures = 14;
+        $this->manager->dispatch(new SampleJob());
+        self::assertNotNull($this->manager->tryPop());
+        self::assertSame(14, self::counter($this->metrics, 'queue.driver.pop_error'));
+
+        $this->driver->popFailures = 33;
+        self::assertNull($this->manager->tryPop());
+        self::assertSame(1, $this->driver->popFailures);
+    }
+
+    #[Test]
     public function popFailureIsReportedAsNoWorkInsteadOfThrowing(): void
     {
         $handler = $this->handler();

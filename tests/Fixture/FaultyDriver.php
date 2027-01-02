@@ -18,6 +18,7 @@ use Psr\Clock\ClockInterface;
 final class FaultyDriver implements QueueDriver
 {
     public int $popFailures = 0;
+    public ?\Throwable $popError = null;
     public ?\Throwable $pushError = null;
     public bool $failAcknowledge = false;
     public bool $failDeadLetter = false;
@@ -68,7 +69,7 @@ final class FaultyDriver implements QueueDriver
         if ($this->popFailures > 0) {
             --$this->popFailures;
 
-            throw new \RuntimeException('backend unavailable');
+            throw $this->popError ?? new \RuntimeException('backend unavailable');
         }
 
         return $this->inner->pop($queueName, $timeoutSeconds);

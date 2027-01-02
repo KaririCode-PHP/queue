@@ -105,7 +105,7 @@ closures, resources or connections.
 | `delaySeconds` | Whole seconds before the job may run | 0 |
 | `queueName`, `batchId` | Where it was dispatched, its batch | null |
 | `processedAt`, `failedAt`, `failReason` | Its history | null |
-| `stamps` | `array<string, mixed>` for middleware (`timeout`, `dedup_key`) | `[]` |
+| `stamps` | `array<array-key, mixed>` for middleware (`timeout`, `dedup_key`); PHP turns a decimal name into an integer key | `[]` |
 | `context` | `array<string, string>` headers (§10) | `[]` |
 | `leaseReceipt` | Opaque reservation identity, cleared before backend serialization | null |
 

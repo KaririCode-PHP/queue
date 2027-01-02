@@ -309,9 +309,11 @@ Retry delays come from kariricode/async-primitives' `BackoffStrategy`
 (`ExponentialBackoff` by default), rounded up to whole seconds. A job with
 no registered handler, or one whose failure `RetryMiddleware` classifies as
 permanent, goes straight to the dead-letter queue with its root cause as
-the reason. Backend faults during pop, acknowledgement, retry or
-dead-lettering are counted as `queue.driver.*` metrics and never stop a
-worker.
+the reason; bytes of it that are not UTF-8 become U+FFFD. Backend faults
+during pop, acknowledgement, retry or dead-lettering are counted as
+`queue.driver.*` metrics and never stop a worker. After one the worker waits,
+except when the payload could not be read: the driver has set that one aside,
+so the worker polls again at once, up to 32 times in a row.
 
 On ACK failure `JobResult::$handlerSucceeded` is true, `success` is false and
 `ackStatus` is `ack_uncertain`. No completion event is emitted. Do not

@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.4.2] — 2027-01-02
+
 ### Fixed
 
 - **A batch with a refused payload finishes on Redis too.** The job whose payload
@@ -485,7 +487,8 @@ Delivered as tarballs and never published:
   properties; workers gained `Stoppable` and `ObservableWorker`; the
   dependency on kariricode/async-helper became kariricode/async-primitives.
 
-[Unreleased]: https://github.com/KaririCode-PHP/queue/compare/v6.4.1...HEAD
+[Unreleased]: https://github.com/KaririCode-PHP/queue/compare/v6.4.2...HEAD
+[6.4.2]: https://github.com/KaririCode-PHP/queue/compare/v6.4.1...v6.4.2
 [6.4.1]: https://github.com/KaririCode-PHP/queue/compare/v6.4.0...v6.4.1
 [6.4.0]: https://github.com/KaririCode-PHP/queue/compare/v6.3.0...v6.4.0
 [6.3.0]: https://github.com/KaririCode-PHP/queue/compare/v6.2.0...v6.3.0

@@ -806,7 +806,7 @@ composer perf-cachegrind  # the queue-dispatch lane against its baseline (Valgri
 
 - [SPEC-001](docs/spec/SPEC-001-queue-component.md): the normative behaviour.
 - [ADRs](docs/adr/): the decisions behind it.
-- [QD-V4110-COMPLIANCE: kariricode/queue 6.4.1](docs/quality/QD-V4110-COMPLIANCE.md)
+- [QD-V4110-COMPLIANCE: kariricode/queue 6.4.2](docs/quality/QD-V4110-COMPLIANCE.md)
 - [QD-V480-COMPLIANCE: kariricode/queue](docs/quality/QD-V480-COMPLIANCE.md)
 - [QD-V460-COMPLIANCE: kariricode/queue](docs/quality/QD-V460-COMPLIANCE.md)
 - [Quality report](docs/quality/QD-V433-COMPLIANCE.md): the gates and their numbers.

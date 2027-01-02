@@ -41,7 +41,7 @@ final readonly class PostgresSession
     {
         try {
             if ($this->db->inTransaction()) {
-                throw InvalidConfigurationException::dedicatedPostgresSession();
+                $this->refuseTransaction();
             }
             if (!$atomic) {
                 return $work();
@@ -60,6 +60,26 @@ final readonly class PostgresSession
         } catch (\PDOException $error) {
             throw OperationFailedException::onQueue(operation: 'postgresql', queueName: $queue, previous: $error);
         }
+    }
+
+    /**
+     * PDO also says that a session which was lost is in a transaction. A statement
+     * tells the two apart: after the loss it fails, and its failure is the cause.
+     *
+     * @throws \PDOException when the session was lost
+     */
+    private function refuseTransaction(): never
+    {
+        try {
+            $this->db->exec('SELECT 1');
+        } catch (\PDOException $error) {
+            // 25P02: the transaction is open and has failed
+            if (($error->errorInfo[0] ?? null) !== '25P02') {
+                throw $error;
+            }
+        }
+
+        throw InvalidConfigurationException::dedicatedPostgresSession();
     }
 
     /** @param list<string|int|null> $params */

@@ -8,7 +8,7 @@ namespace KaririCode\Queue\Core;
  * Snapshot of a queue's current state.
  *
  * Preconditions: pending counts waiting and delayed jobs, processing the
- * jobs in flight, failed the dead letters; capturedAt is the driver's clock
+ * jobs in flight, failed the dead letters and the refused payloads; capturedAt is the driver's clock
  * when it counted, and the counts may have moved since.
  *
  * Thread-safety: immutable.

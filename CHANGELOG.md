@@ -6,6 +6,18 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A batch with a refused payload finishes on Redis too.** The job whose payload
+  cannot be read stayed in `pending` for ever; now it counts as failed, in the same
+  step that moves the payload to the poison list, as on PostgreSQL. `status()->failed`
+  counts these payloads too. `RedisDriver` keeps the batch of each job beside its
+  record, so this holds for jobs that this version stored.
+- **After PostgreSQL has ended a session, every call names the loss.** Only the first
+  one did. The later calls said that the session was in a transaction (4001), because
+  PDO reports that of a lost session, and the operator looked for the wrong fault. Now
+  they fail with 4014 and the cause.
+
 ## [6.4.1] — 2027-01-02
 
 ### Fixed

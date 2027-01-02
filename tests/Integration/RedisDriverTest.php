@@ -8,6 +8,7 @@ use KaririCode\Queue\Core\Driver\RedisDriver;
 use KaririCode\Queue\Core\Driver\RedisDriverOptions;
 use KaririCode\Queue\Core\JobEnvelope;
 use KaririCode\Queue\Core\JobIdentifier;
+use KaririCode\Queue\Core\JobQueue;
 use KaririCode\Queue\Enum\JobPriority;
 use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Exception\DriverFailureException;
@@ -17,7 +18,9 @@ use KaririCode\Queue\Exception\TransactionFailedException;
 use KaririCode\Queue\Tests\Fixture\ManualClock;
 use KaririCode\Queue\Tests\Fixture\RequiresProgress;
 use KaririCode\Queue\Tests\Fixture\SampleJob;
+use KaririCode\Queue\ValueObject\DispatchOptions;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RequiresFunction;
 use PHPUnit\Framework\Attributes\Test;
@@ -264,6 +267,64 @@ final class RedisDriverTest extends TestCase
         self::assertFalse($this->redis->hGet($this->prefix . '{q}:jobs', 'broken'));
         self::assertFalse($this->redis->hGet($this->prefix . '{q}:deliveries', 'broken'));
         self::assertSame('healthy', self::payload($driver->pop('q')));
+    }
+
+    /** The batch of a payload that cannot be read is kept beside its record. */
+    #[Test]
+    #[Group('fail-closed')]
+    public function aRefusedJobCountsAsFailedInItsBatch(): void
+    {
+        $driver = $this->driver();
+        $queue = new JobQueue($driver);
+        $batch = $queue->dispatchBatch([new SampleJob('refused'), new SampleJob('good')], new DispatchOptions(queue: 'q'));
+        $first = $driver->peek('q', 1)[0]->id->value;
+        $this->redis->hSet($this->prefix . '{q}:jobs', $first, '0|not-a-payload');
+
+        try {
+            $driver->pop('q');
+            self::fail('DriverFailureException expected');
+        } catch (DriverFailureException $exception) {
+            self::assertInstanceOf(MalformedPayloadException::class, $exception->getPrevious());
+        }
+
+        $job = $driver->pop('q');
+        self::assertNotNull($job);
+        $driver->acknowledge('q', $job);
+
+        $progress = $driver->batch('q', $batch->id);
+        self::assertSame([2, 1, 1, 0], [$progress?->total, $progress?->completed, $progress?->failed, $progress?->pending]);
+        self::assertSame(1, $driver->status('q')->failed);
+        self::assertSame(0, $this->redis->hLen($this->prefix . '{q}:deliveries'), 'nothing is left beside the records');
+    }
+
+    /** @return iterable<string, array{?string}> what the batch has in place of its failed counter, or null when it has expired */
+    public static function batchesThatCannotCount(): iterable
+    {
+        yield 'expired' => [null];
+        yield 'a counter that is no number' => ['many'];
+    }
+
+    #[Test]
+    #[Group('fail-closed')]
+    #[DataProvider('batchesThatCannotCount')]
+    public function aBatchThatCannotCountDoesNotKeepARefusedPayloadInTheQueue(?string $counter): void
+    {
+        $driver = $this->driver();
+        $batch = (new JobQueue($driver))->dispatchBatch([new SampleJob('refused')], new DispatchOptions(queue: 'q'));
+        $key = $this->prefix . '{q}:batch:' . $batch->id;
+        $this->redis->hSet($this->prefix . '{q}:jobs', $driver->peek('q', 1)[0]->id->value, '0|not-a-payload');
+        $counter === null ? $this->redis->del($key) : $this->redis->hSet($key, 'failed', $counter);
+
+        try {
+            $driver->pop('q');
+            self::fail('DriverFailureException expected');
+        } catch (DriverFailureException $exception) {
+            self::assertInstanceOf(MalformedPayloadException::class, $exception->getPrevious());
+        }
+
+        self::assertSame(1, $this->redis->lLen($this->prefix . '{q}:poison'));
+        self::assertSame($counter ?? false, $this->redis->hGet($key, 'failed'), 'the batch is as it was');
+        self::assertNull($driver->pop('q'));
     }
 
     #[Test]

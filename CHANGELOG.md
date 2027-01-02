@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.4.1] — 2027-01-02
+
 ### Fixed
 
 - **A payload that cannot be read no longer puts the worker to sleep.** The driver
@@ -471,7 +473,8 @@ Delivered as tarballs and never published:
   properties; workers gained `Stoppable` and `ObservableWorker`; the
   dependency on kariricode/async-helper became kariricode/async-primitives.
 
-[Unreleased]: https://github.com/KaririCode-PHP/queue/compare/v6.4.0...HEAD
+[Unreleased]: https://github.com/KaririCode-PHP/queue/compare/v6.4.1...HEAD
+[6.4.1]: https://github.com/KaririCode-PHP/queue/compare/v6.4.0...v6.4.1
 [6.4.0]: https://github.com/KaririCode-PHP/queue/compare/v6.3.0...v6.4.0
 [6.3.0]: https://github.com/KaririCode-PHP/queue/compare/v6.2.0...v6.3.0
 [6.2.0]: https://github.com/KaririCode-PHP/queue/compare/v6.1.1...v6.2.0

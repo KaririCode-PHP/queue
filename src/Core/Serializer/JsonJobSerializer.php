@@ -98,7 +98,7 @@ final class JsonJobSerializer implements JobSerializer
                 'processed_at' => $envelope->processedAt?->format(\DateTimeInterface::RFC3339_EXTENDED),
                 'failed_at' => $envelope->failedAt?->format(\DateTimeInterface::RFC3339_EXTENDED),
                 'fail_reason' => self::readableReason($envelope->failReason),
-                'stamps' => $envelope->stamps,
+                'stamps' => (object) $envelope->stamps,
                 'context' => $envelope->context,
             ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
         } catch (\Throwable $throwable) {
@@ -127,7 +127,7 @@ final class JsonJobSerializer implements JobSerializer
                 processedAt: self::optionalDate($data, 'processed_at'),
                 failedAt: self::optionalDate($data, 'failed_at'),
                 failReason: self::optionalText($data, 'fail_reason'),
-                stamps: self::stamps($data),
+                stamps: self::stamps($data, $payload),
                 context: self::context($data),
             );
         } catch (MalformedPayloadException $exception) {
@@ -227,9 +227,9 @@ final class JsonJobSerializer implements JobSerializer
 
     /**
      * @param array<mixed> $data
-     * @return array<string, mixed>
+     * @return array<array-key, mixed>
      */
-    private static function stamps(array $data): array
+    private static function stamps(array $data, string $payload): array
     {
         $stamps = $data['stamps'] ?? [];
 
@@ -237,13 +237,16 @@ final class JsonJobSerializer implements JobSerializer
             throw DecodeFailedException::fieldNotObject('stamps');
         }
 
-        foreach (array_keys($stamps) as $name) {
-            if (!\is_string($name)) {
+        // PHP casts decimal property names to int keys. Only a sequential
+        // map needs a second look to distinguish {"0":...} from a JSON list.
+        if ($stamps !== [] && array_is_list($stamps)) {
+            /** @var \stdClass $object */
+            $object = json_decode($payload, false, 64, JSON_THROW_ON_ERROR);
+            if (!($object->stamps instanceof \stdClass)) {
                 throw DecodeFailedException::stampNamesNotStrings();
             }
         }
 
-        /** @var array<string, mixed> $stamps every key was checked above */
         return $stamps;
     }
 

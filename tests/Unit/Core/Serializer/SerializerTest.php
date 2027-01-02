@@ -46,6 +46,19 @@ final class SerializerTest extends TestCase
 
     #[DataProvider('serializers')]
     #[Test]
+    public function decimalStampNamesSurviveSerializationAndFurtherStamps(JobSerializer $serializer): void
+    {
+        $first = $this->envelope()->withStamp('0', 'zero');
+        $next = $serializer->deserialize($serializer->serialize($first))->withStamp('2026', 'year')->withStamp('other', true);
+        $copy = $serializer->deserialize($serializer->serialize($next));
+
+        self::assertSame('zero', $copy->stamp('0'));
+        self::assertSame('year', $copy->stamp('2026'));
+        self::assertTrue($copy->stamp('other'));
+    }
+
+    #[DataProvider('serializers')]
+    #[Test]
     public function roundTripPreservesTheEnvelope(JobSerializer $serializer): void
     {
         $envelope = (new JobEnvelope(

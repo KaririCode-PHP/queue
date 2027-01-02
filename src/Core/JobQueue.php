@@ -19,8 +19,10 @@ use KaririCode\Queue\Enum\JobStatus;
 use KaririCode\Queue\Exception\DriverFailureException;
 use KaririCode\Queue\Exception\HandlerNotFoundException;
 use KaririCode\Queue\Exception\InvalidConfigurationException;
+use KaririCode\Queue\Exception\MalformedPayloadException;
 use KaririCode\Queue\Exception\OperationFailedException;
 use KaririCode\Queue\Exception\PermanentFailureException;
+use KaririCode\Queue\Exception\PopFailedException;
 use KaririCode\Queue\Exception\PushFailedException;
 use KaririCode\Queue\Exception\UnprocessableJobException;
 use KaririCode\Queue\ValueObject\DispatchOptions;
@@ -115,6 +117,9 @@ use KaririCode\Queue\ValueObject\QueueTelemetry;
  */
 final class JobQueue
 {
+    /** Bound each poll even if a custom driver repeatedly returns the same corrupt payload. */
+    private const int MAX_POP_ATTEMPTS = 32;
+
     /** QueueConfiguration::$name: the queue of a dispatch or poll that names none */
     private readonly string $defaultQueue;
 
@@ -299,13 +304,18 @@ final class JobQueue
     {
         $queue = $queueName ?? $this->defaultQueue;
 
-        try {
-            return $this->driver->pop($queue);
-        } catch (\Throwable) {
-            $this->metrics?->increment('queue.driver.pop_error');
-
-            return null;
+        for ($attempt = 0; $attempt < self::MAX_POP_ATTEMPTS; ++$attempt) {
+            try {
+                return $this->driver->pop($queue);
+            } catch (\Throwable $error) {
+                $this->metrics?->increment('queue.driver.pop_error');
+                if (!$error instanceof PopFailedException || !$error->getPrevious() instanceof MalformedPayloadException) {
+                    return null;
+                }
+            }
         }
+
+        return null;
     }
 
     /**

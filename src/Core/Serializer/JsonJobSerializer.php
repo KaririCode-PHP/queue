@@ -97,7 +97,7 @@ final class JsonJobSerializer implements JobSerializer
                 'created_at' => $envelope->createdAt->format(\DateTimeInterface::RFC3339_EXTENDED),
                 'processed_at' => $envelope->processedAt?->format(\DateTimeInterface::RFC3339_EXTENDED),
                 'failed_at' => $envelope->failedAt?->format(\DateTimeInterface::RFC3339_EXTENDED),
-                'fail_reason' => self::readableReason($envelope->failReason),
+                'fail_reason' => $envelope->failReason === null ? null : self::readableReason($envelope->failReason),
                 'stamps' => (object) $envelope->stamps,
                 'context' => $envelope->context,
             ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
@@ -142,9 +142,9 @@ final class JsonJobSerializer implements JobSerializer
      * does not take: a database that answers in Latin-1, a string cut inside
      * a character. The job must reach its dead letter all the same.
      */
-    private static function readableReason(?string $reason): ?string
+    private static function readableReason(string $reason): string
     {
-        /** @var string|null */
+        /** @var string */
         return json_decode(json_encode($reason, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), flags: JSON_THROW_ON_ERROR);
     }
 
